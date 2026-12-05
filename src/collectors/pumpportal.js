@@ -1,5 +1,6 @@
 // Flux temps réel des créations de tokens pump.fun via PumpPortal.
 // Une seule connexion, reconnexion automatique avec délai croissant, détection de silence.
+// Une connexion qui reste bloquée (ni ouverte ni fermée) est abandonnée après connectTimeoutMs.
 import { EventEmitter } from 'node:events';
 import { config } from '../config.js';
 import { log } from '../lib/logger.js';
@@ -7,12 +8,14 @@ import { log } from '../lib/logger.js';
 export class PumpPortalStream extends EventEmitter {
   constructor(opts = config.pumpportal) {
     super();
-    this.opts = opts;
+    this.opts = { connectTimeoutMs: 15_000, ...opts };
     this.ws = null;
     this.stopped = false;
     this.attempt = 0;
     this.disconnectedAt = null;
     this.silenceTimer = null;
+    this.connectTimer = null;
+    this.reconnectTimer = null;
   }
 
   start() {
@@ -23,26 +26,46 @@ export class PumpPortalStream extends EventEmitter {
   stop() {
     this.stopped = true;
     clearTimeout(this.silenceTimer);
+    clearTimeout(this.connectTimer);
+    clearTimeout(this.reconnectTimer);
     this.ws?.close();
   }
 
   #connect() {
-    const ws = new WebSocket(this.opts.url);
+    let ws;
+    try {
+      ws = new WebSocket(this.opts.url);
+    } catch (err) {
+      this.#retry(`connexion impossible (${err.message})`);
+      return;
+    }
     this.ws = ws;
 
+    // Garde-fou : sans ouverture dans le délai, on abandonne cette socket et on réessaie.
+    clearTimeout(this.connectTimer);
+    this.connectTimer = setTimeout(() => {
+      if (this.ws === ws && ws.readyState !== WebSocket.OPEN) this.#abandon(ws, `connexion sans réponse après ${this.opts.connectTimeoutMs / 1000} s`);
+    }, this.opts.connectTimeoutMs);
+
     ws.addEventListener('open', () => {
+      if (this.ws !== ws) return;
+      clearTimeout(this.connectTimer);
       this.attempt = 0;
       ws.send(JSON.stringify({ method: 'subscribeNewToken' }));
-      log.info('PumpPortal connecté, abonné aux nouveaux tokens');
       if (this.disconnectedAt) {
+        const s = Math.round((Date.now() - this.disconnectedAt.getTime()) / 1000);
+        log.notice(`PumpPortal reconnecté après ${s} s de coupure`);
         this.emit('gap', { from: this.disconnectedAt, to: new Date() });
         this.disconnectedAt = null;
+      } else {
+        log.info('PumpPortal connecté, abonné aux nouveaux tokens');
       }
-      this.#armSilenceTimer();
+      this.#armSilenceTimer(ws);
     });
 
     ws.addEventListener('message', (ev) => {
-      this.#armSilenceTimer();
+      if (this.ws !== ws) return;
+      this.#armSilenceTimer(ws);
       let msg;
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (msg.mint && msg.txType === 'create') this.emit('token', msg);
@@ -50,22 +73,39 @@ export class PumpPortalStream extends EventEmitter {
 
     ws.addEventListener('error', () => { /* suivi d'un close : on gère là-bas */ });
 
-    ws.addEventListener('close', () => {
-      clearTimeout(this.silenceTimer);
-      if (this.ws !== ws) return; // ancienne socket déjà remplacée
-      if (this.stopped) return;
-      this.disconnectedAt ??= new Date();
-      const delay = Math.min(this.opts.reconnectMaxMs, this.opts.reconnectMinMs * 2 ** this.attempt++);
-      log.warn(`PumpPortal déconnecté, reconnexion dans ${Math.round(delay / 1000)} s`);
-      setTimeout(() => !this.stopped && this.#connect(), delay);
+    ws.addEventListener('close', (ev) => {
+      if (this.ws !== ws) return; // socket déjà abandonnée ou remplacée
+      this.#retry(`déconnecté${ev.code ? ` (code ${ev.code})` : ''}`);
     });
   }
 
-  #armSilenceTimer() {
+  // Abandonne une socket bloquée ou silencieuse sans attendre son événement close (qui peut ne jamais venir).
+  #abandon(ws, reason) {
+    if (this.ws !== ws) return;
+    this.ws = null;
+    try { ws.close(); } catch { /* déjà fermée */ }
+    this.#retry(reason);
+  }
+
+  #retry(reason) {
+    clearTimeout(this.silenceTimer);
+    clearTimeout(this.connectTimer);
+    if (this.stopped) return;
+    this.ws = null;
+    this.disconnectedAt ??= new Date();
+    const delay = Math.min(this.opts.reconnectMaxMs, this.opts.reconnectMinMs * 2 ** this.attempt++);
+    // Premier échec et rappels espacés seulement, pour ne pas saturer la console.
+    if (this.attempt === 1 || this.attempt % 5 === 0) {
+      log.warn(`PumpPortal ${reason}, reconnexion dans ${Math.round(delay / 1000)} s (tentative ${this.attempt})`);
+    }
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = setTimeout(() => !this.stopped && this.#connect(), delay);
+  }
+
+  #armSilenceTimer(ws) {
     clearTimeout(this.silenceTimer);
     this.silenceTimer = setTimeout(() => {
-      log.warn(`PumpPortal silencieux depuis ${this.opts.silenceTimeoutMs / 1000} s, reconnexion`);
-      this.ws?.close();
+      this.#abandon(ws, `silencieux depuis ${this.opts.silenceTimeoutMs / 1000} s`);
     }, this.opts.silenceTimeoutMs);
   }
 }

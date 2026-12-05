@@ -29,6 +29,7 @@ export class BlueskyBuzz {
   stop() {
     this.stopped = true;
     clearInterval(this.refreshTimer);
+    clearInterval(this.watchdog);
     this.ws?.close();
   }
 
@@ -57,17 +58,44 @@ export class BlueskyBuzz {
   }
 
   #connect() {
-    const ws = new WebSocket(URL);
+    let ws;
+    try { ws = new WebSocket(URL); } catch (err) { this.#retry(`connexion impossible (${err.message})`); return; }
     this.ws = ws;
-    ws.addEventListener('open', () => { this.attempt = 0; log.info('Bluesky Jetstream connecté'); });
-    ws.addEventListener('message', (ev) => this.#onMessage(ev.data));
+    this.lastMessageAt = Date.now();
+    // Garde-fou : le flux Bluesky envoie des dizaines de messages par seconde. Une minute sans rien
+    // (connexion bloquée ou silencieuse) : on abandonne cette socket sans attendre un close qui peut ne pas venir.
+    clearInterval(this.watchdog);
+    this.watchdog = setInterval(() => {
+      if (this.ws !== ws || Date.now() - this.lastMessageAt < 60_000) return;
+      this.ws = null;
+      try { ws.close(); } catch { /* déjà fermée */ }
+      this.#retry('sans message depuis 60 s');
+    }, 15_000);
+    ws.addEventListener('open', () => {
+      if (this.ws !== ws) return;
+      if (this.attempt > 0) log.notice('Bluesky Jetstream reconnecté');
+      else log.info('Bluesky Jetstream connecté');
+      this.attempt = 0;
+    });
+    ws.addEventListener('message', (ev) => {
+      if (this.ws !== ws) return;
+      this.lastMessageAt = Date.now();
+      this.#onMessage(ev.data);
+    });
     ws.addEventListener('close', () => {
-      if (this.stopped || this.ws !== ws) return;
-      const delay = Math.min(60_000, 1000 * 2 ** this.attempt++);
-      log.warn(`Bluesky Jetstream déconnecté, reconnexion dans ${Math.round(delay / 1000)} s`);
-      setTimeout(() => !this.stopped && this.#connect(), delay);
+      if (this.ws !== ws) return;
+      this.#retry('déconnecté');
     });
     ws.addEventListener('error', () => {});
+  }
+
+  #retry(reason) {
+    clearInterval(this.watchdog);
+    if (this.stopped) return;
+    this.ws = null;
+    const delay = Math.min(60_000, 1000 * 2 ** this.attempt++);
+    if (this.attempt === 1 || this.attempt % 5 === 0) log.warn(`Bluesky Jetstream ${reason}, reconnexion dans ${Math.round(delay / 1000)} s (tentative ${this.attempt})`);
+    setTimeout(() => !this.stopped && this.#connect(), delay);
   }
 
   #onMessage(data) {

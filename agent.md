@@ -32,23 +32,25 @@ Repérer les actus chaudes, les faire analyser par une IA (score et tickers prob
 | 5 | Alertes Telegram | 🟡 code terminé et testé avec un faux client, **message de test réel à envoyer** (`npm run telegram:test -- --send`) |
 | 6 | Suivi des résultats | 🟡 code terminé et testé, **actif à la prochaine relance** ; bilan avec `npm run results` |
 | 7 | Test sans argent (2 à 4 semaines) | ⏳ à faire |
-| 8 | VPS, X et autres sources | ⏳ plus tard |
+| 8 | Hébergement, X et autres sources | 🟡 **hébergé sur Railway** depuis le 5 décembre (service `track_meme`, déployé depuis GitHub) ; X et autres sources plus tard |
 
 ## Reste à faire
 
 ### Côté utilisateur
-- [ ] Laisser tourner `npm start` (relancé avec l'IA le 5 décembre à 02:03) environ 24 h. **Le relancer une fois** pour prendre en compte le prompt resserré sur les tickers
+- [x] Bot déployé sur **Railway** le 5 décembre vers 03:05 (heure de Paris), avec toutes les étapes. Vérifié en base : 62 tokens en 10 min (tous avec `initialBuy`), 32 articles en 15 min, 3 sujets analysés. **Ne plus lancer `npm start` sur le PC** : deux collecteurs sur la même base créeraient des sujets en double. Les scripts de lecture (`results`, `stories`, `match:test`, `stats`) restent utilisables en local
+- [ ] Sur Railway, vérifier que `MONGODB_URI` utilise l'adresse **interne** (`${{MongoDB.MONGO_URL}}`, hôte `mongodb.railway.internal`) : plus rapide et sans trafic sortant facturé. Garder l'adresse publique dans le `.env` local
+- [ ] Sur Railway, laisser **Serverless / App Sleeping désactivé** (le bot doit tourner en continu)
 - [ ] Calibrer : `npm run ai:test -- --limit 30` (analyse sans rien enregistrer), puis noter à la main si les scores sont sensés. Ajuster le prompt (`src/ai/prompt.js`) ou les seuils (`config/scoring.json`)
 - [ ] Ensuite : `npm run stats` (volume de tokens) et `npm run stories -- --detail` (sujets et regroupements), pour régler les seuils
 
 - [ ] Envoyer un message de test réel : `npm run telegram:test -- --send` (vérifie que le message s'affiche bien sur Telegram)
 - [x] Relancer `npm start` avec les étapes 4 et 5 (fait par l'utilisateur le 5 décembre)
-- [ ] **Relancer `npm start` encore une fois** pour activer l'étape 6 (suivi des résultats)
+- [x] Étape 6 active (incluse dans le déploiement Railway)
 - [ ] Tester le matching à la demande : `npm run match:test` (sujets réels), `npm run match:test -- --all --hours 12`, ou `npm run match:test -- --terms=mot1,mot2` (sujet fictif)
 - [ ] Décider si l'on ajoute une clé PumpPortal approvisionnée (0,02 SOL) pour les vrais acheteurs uniques et l'activité des toutes premières minutes (optionnel)
 
 ### Prochaine étape : étape 7, test sans argent (2 à 4 semaines)
-- [ ] Laisser tourner le bot 24 h/24 (hébergement à prévoir : un PC qui s'éteint coupe la collecte)
+- [x] Bot 24 h/24 : hébergé sur Railway (chaque push sur GitHub redéploie ; l'arrêt propre sur SIGTERM et l'enregistrement des trous de collecte couvrent les redémarrages)
 - [ ] Chaque semaine : `npm run results -- --days 7`. Comparer alertes et témoins, et les témoins par tranche de score, verdict IA et sujet chaud ou non
 - [ ] Recalibrer `config/matching.json` (seuils d'alerte, barème) et `config/scoring.json` (seuil « chaud ») selon ce qui marche vraiment
 - [ ] Critère de réussite à fixer avec l'utilisateur (ex. médiane du maximum ≥ ×2 et moins de la moitié des alertes divisées par 2 à 1 h)
@@ -59,7 +61,6 @@ Repérer les actus chaudes, les faire analyser par une IA (score et tickers prob
 - [ ] Étape 4 : PumpPortal `subscribeTokenTrade` (payant : clé approvisionnée d'au moins 0,02 SOL) pour l'activité des toutes premières minutes et les acheteurs uniques
 - [ ] Étape 4 : part du créateur calculée depuis `initialBuy`, enregistré seulement pour les tokens collectés après le redémarrage du 5 décembre
 - [ ] Reddit, si la création d'une app devient possible : le test OAuth existe déjà dans `test-sources.js`
-- [ ] Hébergement 24 h/24 : Railway, à côté de MongoDB, ou un VPS
 
 ## Points d'attention (constatés)
 
@@ -135,6 +136,13 @@ scripts/
 ## Journal des modifications
 
 ### 2026-12-05
+- **Correctif : reconnexion PumpPortal bloquée.** Sur Railway, après une déconnexion à 02:18:54 UTC, la nouvelle connexion n'a ni réussi ni échoué : plus aucun token enregistré, sans autre message. Le code ne surveillait le silence qu'une fois la connexion ouverte. Maintenant :
+  - une connexion sans réponse après 15 s est abandonnée et retentée ;
+  - une connexion silencieuse depuis 90 s est abandonnée sans attendre son événement de fermeture (qui peut ne jamais arriver) ;
+  - le retour est signalé (`NOTE PumpPortal reconnecté après X s de coupure`) et la coupure est enregistrée dans `collector_gaps` ;
+  - les échecs répétés ne sont signalés qu'au 1er puis tous les 5.
+  Même garde-fou pour Bluesky Jetstream : une minute sans message entraîne une reconnexion. Testé avec un faux serveur qui ne répond jamais, puis bascule vers le vrai PumpPortal.
+- **Déploiement sur Railway** par l'utilisateur (service `track_meme` relié à GitHub, à côté du service MongoDB). Démarrage vérifié (ligne NOTE dans les Deploy Logs) et écritures en base vérifiées. L'avertissement `npm warn config production` au démarrage vient de Railway et est sans effet. Plus aucun bot local.
 - **Étape 6 : suivi des résultats.** Collection `tracking` (conservée 90 jours). Deux types de suivi :
   - **alerte** : chaque token alerté ;
   - **témoin** : le meilleur candidat non éliminé de chaque sujet surveillé, alerté ou non, s'il a au moins 30/100 et 5 achats sur 5 min. Il sert à mesurer ce que les seuils laissent passer.
