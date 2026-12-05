@@ -6,7 +6,8 @@
 // Options : --dry-run, --only=tokens|news, --no-buzz (désactive le comptage Bluesky en direct),
 //           --no-ai (désactive l'analyse Groq de l'étape 3), --no-match (désactive le matching de l'étape 4),
 //           --no-telegram (alertes enregistrées mais pas envoyées),
-//           --verbose (affiche tous les logs : stats chaque minute, sujets, tokens liés ; sinon problèmes seulement)
+//           --verbose (affiche tous les logs : stats chaque minute, sujets, tokens liés ; sinon problèmes seulement),
+//           --no-study (désactive l'étude de tous les nouveaux tokens)
 import { config } from './config.js';
 import { log } from './lib/logger.js';
 import { connectMongo, closeMongo } from './db/mongo.js';
@@ -27,6 +28,7 @@ import { TelegramClient } from './telegram/client.js';
 import { AlertNotifier } from './telegram/notifier.js';
 import { TelegramCommands } from './telegram/commands.js';
 import { OutcomeTracker } from './tracking/tracker.js';
+import { TokenStudy, studyConfig } from './study/token-study.js';
 
 const DRY = process.argv.includes('--dry-run');
 const ONLY = process.argv.find((a) => a.startsWith('--only='))?.split('=')[1];
@@ -44,6 +46,7 @@ if (DRY) {
   await MongoNewsStore.ensureIndexes(db);
   await MongoMatchingStore.ensureIndexes(db);
   await OutcomeTracker.ensureIndexes(db);
+  await TokenStudy.ensureIndexes(db);
 }
 
 const startedAt = Date.now();
@@ -56,6 +59,7 @@ let matcher;
 let notifier;
 let tracker;
 let commands;
+let study;
 
 if (RUN_TOKENS) {
   tokens = new TokenCollector(DRY ? new DryRunStore() : new MongoTokenStore(db));
@@ -68,9 +72,17 @@ if (RUN_TOKENS) {
     last = { ...s };
     log.info(
       `[tokens] ${perMin}/min (~${perMin * 1440}/jour) | total ${s.inserted}, doublons ${s.duplicates}, erreurs ${s.errors}, trous ${s.gaps}` +
-      ` | métadonnées ok ${m.ok}, échec ${m.failed}, nouvelles tentatives ${m.retries}, en file ${tokens.metadata.pending} | ${uptime()}`,
+      ` | métadonnées ok ${m.ok}, échec ${m.failed}, nouvelles tentatives ${m.retries}, en file ${tokens.metadata.pending} | ${uptime()}` +
+      (study ? ` | étude : inscrits ${study.stats.enrolled}, relevés ${study.stats.checks}, holders ${study.stats.holderChecks}, erreurs ${study.stats.errors}` : ''),
     );
   }, config.statsIntervalMs));
+
+  // Étude de tous les nouveaux tokens (×2 à ×1000, caractéristiques) : npm run study.
+  if (!DRY && studyConfig.enabled && !process.argv.includes('--no-study')) {
+    study = new TokenStudy(db, new MarketData());
+    tokens.on('inserted', (doc) => study.enroll(doc));
+    study.start();
+  }
 }
 
 if (RUN_NEWS) {
@@ -163,7 +175,7 @@ if (RUN_TOKENS && RUN_NEWS && !DRY && !process.argv.includes('--no-match')) {
 }
 
 {
-  const parts = [tokens && 'tokens', news && 'actus', analyzer && 'IA', matcher && 'matching', notifier && 'Telegram', tracker && 'suivi des résultats'].filter(Boolean);
+  const parts = [tokens && 'tokens', news && 'actus', analyzer && 'IA', matcher && 'matching', notifier && 'Telegram', tracker && 'suivi des résultats', study && 'étude de tous les tokens'].filter(Boolean);
   log.notice(`track_meme démarré : ${parts.join(', ')}.` + (log.verbose ? '' : ' Seuls les problèmes et les alertes s\'affichent (--verbose ou LOG_LEVEL=info pour tout voir).'));
 }
 
@@ -180,6 +192,7 @@ async function shutdown(signal) {
   notifier?.stop();
   tracker?.stop();
   commands?.stop();
+  study?.stop();
   // Laisse quelques secondes aux écritures en cours.
   await new Promise((r) => setTimeout(r, 2000));
   if (!DRY) await closeMongo();

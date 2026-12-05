@@ -7,9 +7,15 @@ const CHUNK = 30;
 const CACHE_MS = 20_000;
 
 const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+const WSOL = 'So11111111111111111111111111111111111111112';
+const STABLES = new Set(['EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB']); // USDC, USDT
 
 // Regroupe les paires d'un même token (pump.fun puis PumpSwap après migration).
-function aggregate(pairs) {
+// Seules les paires cotées en SOL (ou en dollars) sont gardées : DexScreener renvoie parfois des paires
+// cotées contre un autre memecoin, dont le prix et le market cap sont faux.
+function aggregate(allPairs) {
+  const pairs = allPairs.filter((p) => p.quoteToken?.address === WSOL || STABLES.has(p.quoteToken?.address));
+  if (!pairs.length) return null;
   const m = { buys5m: 0, sells5m: 0, buys1h: 0, sells1h: 0, vol5m: 0, vol1h: 0, vol24h: 0, liquidityUsd: 0, marketCap: 0, priceChange5m: 0, pairCreatedAt: null, dexIds: [], socials: 0, url: null };
   let main = null;
   for (const p of pairs) {
@@ -27,6 +33,10 @@ function aggregate(pairs) {
   }
   if (main) {
     m.marketCap = n(main.marketCap) || n(main.fdv);
+    // Prix en SOL (paire SOL la plus échangée) : × 1 milliard (offre pump.fun) = market cap en SOL,
+    // comparable au market cap de création. 0 si aucune paire SOL.
+    const solPair = pairs.filter((p) => p.quoteToken?.address === WSOL).sort((a, b) => n(b.volume?.h24) - n(a.volume?.h24))[0];
+    m.priceNative = Number(solPair?.priceNative) || 0;
     m.priceChange5m = n(main.priceChange?.m5);
     m.url = main.url ?? null;
     m.socials = (main.info?.socials?.length ?? 0) + (main.info?.websites?.length ?? 0);

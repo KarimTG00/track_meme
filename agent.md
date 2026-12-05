@@ -30,7 +30,8 @@ Repérer les actus chaudes, les faire analyser par une IA (score et tickers prob
 | 3 | Analyse IA (Groq) | 🟡 code terminé et testé, **à observer sur 24 h et à calibrer** |
 | 4 | Matching et sélection | 🟡 code terminé et testé, **à observer en conditions réelles** (aucun sujet chaud cette nuit) |
 | 5 | Alertes Telegram | 🟡 code terminé et testé avec un faux client, **message de test réel à envoyer** (`npm run telegram:test -- --send`) |
-| 6 | Suivi des résultats | 🟡 code terminé et testé, **actif à la prochaine relance** ; bilan avec `npm run results` |
+| 6 | Suivi des résultats | 🟡 actif sur Railway ; bilan avec `npm run results` |
+| 6 bis | Étude de tous les nouveaux tokens (×2 à ×1000, caractéristiques) | 🟡 code terminé et testé, **à pousser** ; rapport `npm run study` après 24 h de données |
 | 7 | Test sans argent (2 à 4 semaines) | ⏳ à faire |
 | 8 | Hébergement, X et autres sources | 🟡 **hébergé sur Railway** depuis le 5 décembre (service `track_meme`, déployé depuis GitHub) ; X et autres sources plus tard |
 
@@ -121,10 +122,12 @@ src/
   telegram/notifier.js       étape 5 : envoie les alertes pending_send (réservation atomique), expire celles de plus de 10 min
   telegram/commands.js       commandes /recap [heures] et /help (getUpdates, chat autorisé seulement)
   tracking/tracker.js        étape 6 : suivi du market cap des alertes et des témoins (collection tracking), réponses Telegram à +1 h et +6 h
+  study/token-study.js       étude de TOUS les nouveaux tokens pump.fun (collection token_study) : multiples, holders, instantanés
 config/
   sources.json               sources d'actus et fréquences d'interrogation (modifiable)
   scoring.json               seuils de regroupement et barème des scores (modifiable)
   matching.json              seuils du matching, de la sécurité, du score final, des alertes et de l'envoi Telegram (modifiable)
+  study.json                 fréquence des relevés, paliers, instantanés et durée de conservation de l'étude des tokens
 scripts/
   test-sources.js            test de toutes les sources (npm run test:sources)
   token-stats.js             bilan des tokens collectés (npm run stats)
@@ -133,9 +136,30 @@ scripts/
   match-test.js              matching de vrais sujets sans rien enregistrer (npm run match:test -- --all, --terms=a,b, --no-verify)
   telegram-test.js           aperçu d'une alerte construite sur un vrai token (npm run telegram:test -- --terms=a,b), envoi avec --send
   results.js                 bilan des résultats : alertes et témoins, par tranche de score, verdict IA, sujet chaud (npm run results -- --days 30)
+  study.js                   rapport de l'étude : taux ×2 à ×1000, stratégies à 1 $ par token, caractéristiques (npm run study -- --days 7 --fee 2.5)
 ```
 
 ## Journal des modifications
+
+### 2026-12-06
+- **Étude de tous les nouveaux tokens pump.fun** (demande de l'utilisateur). But : savoir quelle part des tokens fait ×2, ×5, ×10, ×100, ×1000, avec quelles caractéristiques, et ce que donnerait 1 $ misé sur chacun de 100 nouveaux tokens. Prépare un paper trading.
+  - **Suivi** : chaque token pump.fun enregistré est suivi (collection `token_study`, 30 jours). Les tokens letsbonk.fun (pool `bonk`, environ 3,5 %) sont exclus.
+    - Multiple = market cap en SOL (prix DexScreener × 1 milliard) / market cap en SOL à la création (après l'achat du créateur).
+    - Fréquence des relevés : 1 min jusqu'à 15 min, 3 min jusqu'à 1 h, 10 min jusqu'à 6 h, 30 min jusqu'à 24 h, puis 2 h jusqu'à 7 jours pour les tokens ayant fait ×10.
+    - Données relevées : instantanés à 1, 2, 3, 5, 10, 15, 30, 60, 180, 360 et 1 440 min ; holders à 5 et 30 min (Helius, 20 plus gros comptes, donc nombre exact jusqu'à 19) ; maximum ; minimum avant le maximum ; délai pour chaque palier ; réseaux sociaux ; migration.
+    - Fin du suivi : mort (aucun échange depuis 1 h et sous le prix de création), jamais échangé après 30 min, ou fin de suivi.
+  - **Rapport `npm run study`** :
+    - taux par palier pour deux entrées (création, optimiste ; première cote DexScreener vers 1 min, plus réaliste), avec la probabilité d'au moins un cas sur 100 tokens ;
+    - stratégies à 1 $ par token (garder, vendre à ×2, ×5, ×10 ou ×100) avec frais (`--fee` 2,5 % et `--txcost` 0,01 $ par défaut) ;
+    - caractéristiques des ×10 comparées aux autres, et taux de ×10 selon les premiers signes.
+  - **Données DexScreener corrigées** :
+    - seules les paires cotées en SOL ou en dollars sont gardées : certaines paires étaient cotées contre un autre memecoin ou en USDC, ce qui donnait un multiple de ×22 millions. Ce filtre profite aussi au matching ;
+    - sur la bonding curve, un prix sous le plancher (27,95 SOL de market cap) est impossible : il est ramené au plancher et compté (`floorFixes`, environ 20 % des tokens d'un échantillon) ;
+    - au-delà de ×100 000, la donnée est ignorée.
+  - **Charge estimée** : environ 360 tokens pump.fun par heure, une dizaine de requêtes DexScreener par minute (sur 300 autorisées) et environ 400 appels Helius par heure.
+  - Option `--no-study`.
+  - **Tests** : collection `token_study_test` sur 56 vrais tokens (inscription, relevés, holders, instantanés, rapport), puis supprimée.
+  - **À savoir** : sur la bonding curve, un token abandonné revient au prix plancher, que l'on peut récupérer en revendant. Acheter à la création coûte donc surtout des frais quand le token meurt ; acheter plus haut coûte plus. Les paliers rares (×100, ×1000) demanderont des semaines de données.
 
 ### 2026-12-05
 - **Seuils assouplis** (accord de l'utilisateur) : `ai.minVirality` 5 → 2, `watch.minTotal` 50 → 40, `ai.hotThreshold` 70 → 60. Constat avant le changement : le bot tournait bien (376 tokens et 77 articles par heure) mais le matching était à l'arrêt depuis le matin, car aucun sujet n'atteignait 50/100 ; `/recap` affichait toujours les mêmes 9 candidats. Attendu : environ 190 sujets analysés par jour (environ 35 requêtes Groq de plus), plus de sujets surveillés, et des alertes possibles.

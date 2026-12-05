@@ -42,6 +42,7 @@ npm run ai:test       # analyse IA de vrais sujets SANS rien enregistrer (-- --l
 npm run match:test    # matching de vrais sujets SANS rien enregistrer (-- --all --hours 12, -- --terms=mot1,mot2, -- --no-verify)
 npm run telegram:test # aperçu d'une alerte (-- --send pour l'envoyer sur Telegram)
 npm run results       # bilan des résultats des alertes et des témoins (-- --days 30 --list 30)
+npm run study         # étude de tous les nouveaux tokens : taux ×2 à ×1000, stratégies à 1 $, caractéristiques (-- --days 7 --fee 2.5 --txcost 0.01)
 ```
 
 Options de `npm start` : `-- --no-ai` (sans IA), `-- --no-buzz` (sans comptage Bluesky en direct), `-- --no-match` (sans matching), `-- --no-telegram` (alertes enregistrées mais pas envoyées), `-- --verbose` (tous les logs).
@@ -129,3 +130,21 @@ Options de `npm start` : `-- --no-ai` (sans IA), `-- --no-buzz` (sans comptage B
 | Bluesky tendances | ✅ | Sujets tendance avec heure de départ, nombre de posts et catégorie |
 | Reddit | ⏸️ | API 403 et RSS 404/429 sans app ; création d'app impossible pour l'instant |
 | RPC Solana public | ❌ | 429 : nécessite Helius |
+
+## Étude de tous les nouveaux tokens pump.fun
+
+- Chaque token pump.fun enregistré est suivi (collection `token_study`, conservée 30 jours). Les tokens letsbonk.fun sont exclus.
+- **Multiple** = market cap en SOL / market cap en SOL à la création (après l'achat du créateur).
+- **Relevés** via DexScreener : toutes les minutes pendant 15 min, puis toutes les 3 min jusqu'à 1 h, 10 min jusqu'à 6 h, 30 min jusqu'à 24 h. Les tokens ayant fait ×10 sont suivis 7 jours.
+- **Holders à 5 et 30 min** via Helius : nombre (exact jusqu'à 19), part du plus gros, part des 10 plus gros.
+- Sont aussi relevés : achats, ventes et volume aux premières minutes ; plus bas avant le maximum (« crash avant de monter ») ; délai pour chaque palier ; réseaux sociaux ; migration.
+- `npm run study` donne :
+  - la part des tokens qui font ×2, ×5, ×10, ×100 et ×1000, selon deux entrées : au prix de création (optimiste) ou au premier prix vu (~1 min, plus réaliste) ;
+  - la probabilité d'en avoir au moins un sur 100 tokens ;
+  - le résultat de 100 $ répartis à 1 $ par token, selon la stratégie de vente et avec les frais ;
+  - les caractéristiques des tokens ×10 comparées aux autres.
+- **Limites** :
+  - un pic entre deux relevés peut échapper ;
+  - DexScreener renvoie parfois un prix impossible sur la bonding curve : il est ramené au plancher (27,95 SOL de market cap) ;
+  - les paliers rares demandent des semaines de données.
+- Réglages : `config/study.json`. Option `-- --no-study`. Ce n'est pas un conseil d'investissement.

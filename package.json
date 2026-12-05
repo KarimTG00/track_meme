@@ -20,7 +20,8 @@
     "test:sources:free": "node --no-deprecation scripts/test-sources.js --free-only",
     "match:test": "node --no-deprecation scripts/match-test.js",
     "telegram:test": "node --no-deprecation scripts/telegram-test.js",
-    "results": "node --no-deprecation scripts/results.js"
+    "results": "node --no-deprecation scripts/results.js",
+    "study": "node --no-deprecation scripts/study.js"
   },
   "dependencies": {
     "groq-sdk": "^1.6.0",

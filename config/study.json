@@ -1,0 +1,25 @@
+{
+  "_comment": "Étude de TOUS les nouveaux tokens pump.fun : trajectoire du prix (multiple par rapport à la création), maximum, holders du début. Données : DexScreener (prix en SOL) et Helius (holders). Résultats : npm run study.",
+  "enabled": true,
+  "tickSec": 30,
+  "batchLimit": 900,
+  "schedule": {
+    "_comment": "Fréquence des relevés selon l'âge du token (minutes). Un pic entre deux relevés peut échapper.",
+    "steps": [
+      { "maxAgeMin": 15, "everyMin": 1 },
+      { "maxAgeMin": 60, "everyMin": 3 },
+      { "maxAgeMin": 360, "everyMin": 10 },
+      { "maxAgeMin": 1440, "everyMin": 30 }
+    ],
+    "longTail": { "_comment": "Au-delà de 24 h, seuls les tokens ayant atteint minMaxX sont encore suivis.", "minMaxX": 10, "everyMin": 120, "maxDays": 7 }
+  },
+  "dead": {
+    "_comment": "Token considéré mort (suivi arrêté) : plus aucune transaction sur 1 h et sous son prix de création, après minAgeMin.",
+    "minAgeMin": 60,
+    "notIndexedGiveUpMin": 30
+  },
+  "snapshotsMin": [1, 2, 3, 5, 10, 15, 30, 60, 180, 360, 1440],
+  "holdersAtMin": [5, 30],
+  "thresholds": [2, 5, 10, 100, 1000],
+  "retentionDays": 30
+}
