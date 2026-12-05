@@ -70,16 +70,16 @@ Options de `npm start` : `-- --no-ai` (sans IA), `-- --no-buzz` (sans comptage B
 
 ## Étape 3 : analyse IA (Groq)
 
-- Toutes les 20 s, les sujets en attente qui ont **viralité ≥ 5** et **moins de 6 h** sont envoyés à Groq, par **lots de 6**.
+- Toutes les 20 s, les sujets en attente qui ont **viralité ≥ 2** et **moins de 6 h** sont envoyés à Groq, par **lots de 6**.
 - L'IA renvoie, en JSON : **mème /30**, **symbole /15**, **figure connue /10**, `sensible` (décès, violence…), **tickers**, **noms**, **mots-clés** et un résumé en français.
-- **Score final /100** = fraîcheur /20 + viralité /25 + mème /30 + symbole /15 + figure /10. Un sujet est **chaud** à partir de 70, sauf s'il est sensible.
+- **Score final /100** = fraîcheur /20 + viralité /25 + mème /30 + symbole /15 + figure /10. Un sujet est **chaud** à partir de 60, sauf s'il est sensible.
 - **Doublons** : l'IA compare chaque sujet aux sujets récents déjà analysés. Un doublon est fusionné dans le sujet existant.
 - **Limites Groq** (compte gratuit) : 1 000 requêtes par jour et 8 000 tokens par minute. Le bot s'arrête à 900 requêtes par jour (`ai.dailyRequestBudget`) et attend quand la limite par minute approche. L'usage est compté dans la collection `ai_usage`.
 - Tous les réglages sont dans la section `ai` de `config/scoring.json`, et le prompt dans `src/ai/prompt.js`.
 
 ## Étape 4 : matching et sélection
 
-- **Sujets surveillés** : analysés par l'IA, score ≥ 50, moins de 6 h, non sensibles (20 au plus). Réévalués toutes les 30 s, tout de suite quand un sujet devient chaud, et 1 min après la création d'un token qui leur correspond.
+- **Sujets surveillés** : analysés par l'IA, score ≥ 40, moins de 6 h, non sensibles (20 au plus). Réévalués toutes les 30 s, tout de suite quand un sujet devient chaud, et 1 min après la création d'un token qui leur correspond.
 - **Recherche** dans les tokens des 48 dernières heures : ticker exact (+40), ticker proche dé-leet (+25), nom exact (+30), mots du nom pondérés par leur rareté, mots de la description en complément seulement.
 - **Marché** : DexScreener (gratuit) : achats et ventes sur 5 min, volumes, accélération, market cap. Pas d'acheteurs uniques : le nombre d'achats sur 5 min sert d'approximation.
 - **Sécurité** : RugCheck (risques « danger »), top 10 des holders via Helius (hors bonding curve), part du créateur, nombre de tokens du créateur en 48 h.

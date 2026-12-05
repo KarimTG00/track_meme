@@ -82,7 +82,8 @@ Repérer les actus chaudes, les faire analyser par une IA (score et tickers prob
 - **Holders** : `getTokenLargestAccounts` (Helius) renvoie des comptes de tokens. Le plus gros est la bonding curve (ou le pool PumpSwap après migration) : il est exclu du top 10, c'est une approximation.
 - **Accélération** : un token de moins d'une heure a toujours vol 5 min = vol 1 h (accélération 12). Elle est donc pondérée par l'activité (transactions 5 min / 30), sinon un token mort obtenait 20 points.
 - **Copies** : beaucoup de tokens portent le même ticker (ex. 12 « fomo » en 6 h). Le classement par activité choisit le plus actif.
-- **Seuil « chaud » à 70/100** : aucun sujet ne l'a atteint pendant le test de nuit (maximum 66). À calibrer avec des données de jour.
+- **Seuils (assouplis le 5 décembre)** : analyse IA dès une viralité de 2 (au lieu de 5), sujets surveillés par le matching dès 40/100 (au lieu de 50), « chaud » dès 60/100 (au lieu de 70). Avec les anciens seuils, sur 24 h : 48 sujets analysés sur 805, aucun sujet chaud (maximum environ 69 au moment de l'analyse), matching à l'arrêt dès le matin, 48 requêtes Groq sur 900. **À réévaluer avec `npm run results`** après quelques jours : si les alertes sont trop bruitées, remonter `ai.hotThreshold` ou `alert.minFinal`.
+- **Scores qui baissent** : la fraîcheur (/20) retombe à 0 en 6 h et le score est recalculé chaque minute. Le score affiché après coup (`npm run stories`) est donc plus bas que celui du moment de l'analyse.
 
 ## Structure du code
 
@@ -137,6 +138,7 @@ scripts/
 ## Journal des modifications
 
 ### 2026-12-05
+- **Seuils assouplis** (accord de l'utilisateur) : `ai.minVirality` 5 → 2, `watch.minTotal` 50 → 40, `ai.hotThreshold` 70 → 60. Constat avant le changement : le bot tournait bien (376 tokens et 77 articles par heure) mais le matching était à l'arrêt depuis le matin, car aucun sujet n'atteignait 50/100 ; `/recap` affichait toujours les mêmes 9 candidats. Attendu : environ 190 sujets analysés par jour (environ 35 requêtes Groq de plus), plus de sujets surveillés, et des alertes possibles.
 - **Commandes Telegram** (demande de l'utilisateur) :
   - `/recap [heures]` (24 h par défaut, 1 à 168) : matchs suivis, alertés 🎯 ou témoins 👀. Pour chacun : token, score, verdict IA, sujet, market cap de départ, multiple actuel, maximum, âge, et **adresse du token** (copiable d'un appui). Découpé en plusieurs messages si la liste est longue, 40 matchs au plus ;
   - `/help` : aide.

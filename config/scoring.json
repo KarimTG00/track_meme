@@ -49,7 +49,7 @@
   },
   "ai": {
     "_comment": "Analyse Groq. Score final /100 = fraîcheur /20 + viralité /25 (code) + mème /30 + symbole /15 + figure connue /10 (IA). Compte gratuit : 1000 requêtes/jour, 8000 tokens/min.",
-    "minVirality": 5,
+    "minVirality": 2,
     "maxAgeHours": 6,
     "batchSize": 6,
     "intervalSec": 20,
@@ -57,6 +57,6 @@
     "knownStories": 15,
     "maxAnalysesPerStory": 2,
     "maxFailures": 3,
-    "hotThreshold": 70
+    "hotThreshold": 60
   }
 }

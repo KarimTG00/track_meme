@@ -2,7 +2,7 @@
   "_comment": "Étape 4 : recherche des tokens liés aux sujets analysés, données marché, sécurité, vérification IA, score final.",
   "watch": {
     "_comment": "Sujets surveillés : analysés par l'IA, score final >= minTotal, vus pour la première fois il y a moins de hours. Les alertes ne partent que pour les sujets « chauds » (ai.hotThreshold).",
-    "minTotal": 50,
+    "minTotal": 40,
     "hours": 6,
     "refreshSec": 30,
     "maxStories": 20
