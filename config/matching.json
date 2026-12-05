@@ -1,0 +1,78 @@
+{
+  "_comment": "Étape 4 : recherche des tokens liés aux sujets analysés, données marché, sécurité, vérification IA, score final.",
+  "watch": {
+    "_comment": "Sujets surveillés : analysés par l'IA, score final >= minTotal, vus pour la première fois il y a moins de hours. Les alertes ne partent que pour les sujets « chauds » (ai.hotThreshold).",
+    "minTotal": 50,
+    "hours": 6,
+    "refreshSec": 30,
+    "maxStories": 20
+  },
+  "search": {
+    "windowHours": 48,
+    "minMatchScore": 25,
+    "maxCandidates": 30,
+    "points": {
+      "exactSymbol": 40,
+      "leetSymbol": 25,
+      "exactName": 30,
+      "nameWordMax": 20,
+      "nameWordsCap": 30,
+      "descWordMax": 10,
+      "descWordsCap": 15
+    }
+  },
+  "safety": {
+    "checkTopN": 10,
+    "cacheMinutes": 10,
+    "maxTop10Pct": 30,
+    "maxDevPct": 15,
+    "maxCreatorTokens48h": 10,
+    "warnCreatorTokens48h": 5,
+    "createdBeforeStoryMinutes": 120
+  },
+  "verify": {
+    "_comment": "L'IA confirme si le token est lié au sujet : yes / no / uncertain. 'no' élimine.",
+    "enabled": true,
+    "topN": 10
+  },
+  "score": {
+    "_comment": "Score final /100 = correspondance 30 + achats 5 min 25 + accélération 20 + holders 15 + ratio achats/ventes et réseaux 10. Accélération et ratio pondérés par l'activité (transactions 5 min / activityFull).",
+    "buys5mFull": 100,
+    "accelerationFull": 3,
+    "top10PctFull": 10,
+    "activityFull": 30
+  },
+  "alert": {
+    "_comment": "Alerte si le sujet est chaud, le meilleur candidat non éliminé a final >= minFinal, au moins minBuys5m achats sur 5 min et un verdict IA yes ou uncertain. Une alerte au plus par sujet toutes les cooldownMinutes.",
+    "minFinal": 60,
+    "minBuys5m": 20,
+    "cooldownMinutes": 30
+  },
+  "telegram": {
+    "_comment": "Étape 5 : envoi des alertes. Une alerte non envoyée après maxAgeMinutes est abandonnée (marché périmé).",
+    "pollSec": 10,
+    "maxAgeMinutes": 10,
+    "maxAttempts": 3
+  },
+  "tracking": {
+    "_comment": "Étape 6 : suivi du market cap des alertes et, pour comparaison, des meilleurs candidats non alertés (« témoins »). Multiple = market cap / market cap au départ.",
+    "pollMinutes": 5,
+    "durationHours": 24,
+    "checkpointsMinutes": {
+      "m15": 15,
+      "h1": 60,
+      "h6": 360,
+      "h24": 1440
+    },
+    "shadowMinBuys5m": 5,
+    "shadowMinFinal": 30,
+    "followUp": {
+      "_comment": "Réponse Telegram à l'alerte avec le résultat, après ces délais.",
+      "enabled": true,
+      "atMinutes": [
+        60,
+        360
+      ]
+    }
+  }
+}

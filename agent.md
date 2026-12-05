@@ -1,0 +1,173 @@
+# agent.md : suivi du projet track_meme
+
+> Fichier de suivi tenu à jour à chaque session de travail : où en est le projet, ce qu'il reste à faire, ce qui a changé.
+> **À lire en premier** avant de reprendre le travail, **à mettre à jour** à la fin de chaque session.
+
+## Objectif
+
+Repérer les actus chaudes, les faire analyser par une IA (score et tickers probables), retrouver les memecoins pump.fun liés à cette actu et envoyer le meilleur candidat sur Telegram. Le bot **alerte seulement** : il n'achète rien.
+
+## Décisions prises
+
+| Sujet | Choix |
+|---|---|
+| Langage | Node.js (ESM, Node 22+, testé sur Node 24) |
+| Base de données | MongoDB hébergé sur **Railway** (pas Atlas), base `track_meme` |
+| IA | **Groq** (`groq-sdk`), modèle choisi via `GROQ_MODEL` |
+| Sources | Gratuites uniquement, **X et Reddit laissés de côté** pour l'instant |
+| Tokens | Enregistrés **en continu**, puis recherche dans notre propre base (et non a posteriori) |
+| Conservation | Tokens sans match supprimés après 48 h (index TTL), candidats et alertes gardés |
+| Matching | Entonnoir : filtre large sur ticker, nom et mots-clés, puis marché et sécurité, puis vérification par l'IA |
+| Sens de recherche | Les deux : actu → tokens des 48 dernières heures, et nouveau token → actus chaudes des 6 dernières heures |
+
+## Avancement
+
+| # | Étape | État |
+|---|---|---|
+| 0 | Préparation et test des sources | ✅ terminé |
+| 1 | Collecte des tokens pump.fun | 🟡 code terminé, **collecte de 24 h à faire** |
+| 2 | Collecte des actus et dédoublonnage | 🟡 code terminé et testé, **à observer sur 24 h** |
+| 3 | Analyse IA (Groq) | 🟡 code terminé et testé, **à observer sur 24 h et à calibrer** |
+| 4 | Matching et sélection | 🟡 code terminé et testé, **à observer en conditions réelles** (aucun sujet chaud cette nuit) |
+| 5 | Alertes Telegram | 🟡 code terminé et testé avec un faux client, **message de test réel à envoyer** (`npm run telegram:test -- --send`) |
+| 6 | Suivi des résultats | 🟡 code terminé et testé, **actif à la prochaine relance** ; bilan avec `npm run results` |
+| 7 | Test sans argent (2 à 4 semaines) | ⏳ à faire |
+| 8 | VPS, X et autres sources | ⏳ plus tard |
+
+## Reste à faire
+
+### Côté utilisateur
+- [ ] Laisser tourner `npm start` (relancé avec l'IA le 5 décembre à 02:03) environ 24 h. **Le relancer une fois** pour prendre en compte le prompt resserré sur les tickers
+- [ ] Calibrer : `npm run ai:test -- --limit 30` (analyse sans rien enregistrer), puis noter à la main si les scores sont sensés. Ajuster le prompt (`src/ai/prompt.js`) ou les seuils (`config/scoring.json`)
+- [ ] Ensuite : `npm run stats` (volume de tokens) et `npm run stories -- --detail` (sujets et regroupements), pour régler les seuils
+
+- [ ] Envoyer un message de test réel : `npm run telegram:test -- --send` (vérifie que le message s'affiche bien sur Telegram)
+- [x] Relancer `npm start` avec les étapes 4 et 5 (fait par l'utilisateur le 5 décembre)
+- [ ] **Relancer `npm start` encore une fois** pour activer l'étape 6 (suivi des résultats)
+- [ ] Tester le matching à la demande : `npm run match:test` (sujets réels), `npm run match:test -- --all --hours 12`, ou `npm run match:test -- --terms=mot1,mot2` (sujet fictif)
+- [ ] Décider si l'on ajoute une clé PumpPortal approvisionnée (0,02 SOL) pour les vrais acheteurs uniques et l'activité des toutes premières minutes (optionnel)
+
+### Prochaine étape : étape 7, test sans argent (2 à 4 semaines)
+- [ ] Laisser tourner le bot 24 h/24 (hébergement à prévoir : un PC qui s'éteint coupe la collecte)
+- [ ] Chaque semaine : `npm run results -- --days 7`. Comparer alertes et témoins, et les témoins par tranche de score, verdict IA et sujet chaud ou non
+- [ ] Recalibrer `config/matching.json` (seuils d'alerte, barème) et `config/scoring.json` (seuil « chaud ») selon ce qui marche vraiment
+- [ ] Critère de réussite à fixer avec l'utilisateur (ex. médiane du maximum ≥ ×2 et moins de la moitié des alertes divisées par 2 à 1 h)
+
+### Plus tard
+- [ ] Étape 5 (optionnel) : résumé périodique des meilleurs candidats même sans alerte, commandes du bot (`/status`, `/top`)
+- [ ] Étape 6 : maximum relevé toutes les 5 min seulement (les pics très courts échappent). Possible plus tard avec les bougies d'une API de prix
+- [ ] Étape 4 : PumpPortal `subscribeTokenTrade` (payant : clé approvisionnée d'au moins 0,02 SOL) pour l'activité des toutes premières minutes et les acheteurs uniques
+- [ ] Étape 4 : part du créateur calculée depuis `initialBuy`, enregistré seulement pour les tokens collectés après le redémarrage du 5 décembre
+- [ ] Reddit, si la création d'une app devient possible : le test OAuth existe déjà dans `test-sources.js`
+- [ ] Hébergement 24 h/24 : Railway, à côté de MongoDB, ou un VPS
+
+## Points d'attention (constatés)
+
+- **ipfs.io** répond souvent 429 : les métadonnées passent par Pinata puis Filebase en secours.
+- **Reddit** est mis de côté : sans app, l'API répond 403 et les flux RSS 404/429, et Reddit ne permet pas de créer d'app pour l'instant. Il est remplacé par les **tendances Bluesky**, qui donnent pour chaque sujet l'heure de départ, le nombre de posts, la catégorie et un résumé.
+- **RPC Solana public** répond 429 : on utilise Helius (gratuit). `getTokenLargestAccounts` échoue sur les gros tokens (BONK), mais fonctionne sur les tokens pump.fun récents.
+- **CNN** : flux RSS abandonné. **CoinDesk** refuse les requêtes automatiques. Les deux sont retirés, et on ne contourne pas leurs blocages.
+- Volume PumpPortal observé : de 1 à 10 tokens par minute selon l'heure (à confirmer sur 24 h).
+- Environ 7 % des tokens n'ont aucune métadonnée (pas d'`uri`) : ils ont le statut `none`.
+- **Actus, volume** : environ 250 articles récents au premier passage (387 de plus de 6 h ignorés), regroupés en environ 220 sujets, dont environ 16 couverts par plusieurs sources (nuit du 4 au 5 décembre, à revoir de jour).
+- **Regroupement** : précis après correctif (un terme commun doit venir des titres), mais quelques **doublons** restent, par exemple deux sujets pour l'exécution de Fort Hood (« Supreme Court clears way… » et « Supreme Court allows Nidal Hasan's execution… »).
+- **Google Trends** : le titre est une recherche en minuscules (« 76ers »). Il est remplacé par un vrai titre d'article dès qu'un média couvre le sujet.
+- **Railway** : latence d'environ 100 à 200 ms par requête, d'où les écritures groupées. Une requête par article donnait plus de 3 min au premier passage, contre 43 s maintenant.
+- **Buzz Bluesky** : peu de mentions la nuit (environ 20 par minute sur environ 1 600 posts lus). À évaluer de jour. Faux positifs possibles avec des bigrammes trop courants dans les posts (« san diego », « high school ») : à filtrer si ça gonfle la viralité.
+- **Limites Groq (compte gratuit, modèle `openai/gpt-oss-120b`)** : 1 000 requêtes par jour et 8 000 tokens par minute. Un lot de 6 sujets coûte environ 2 000 à 2 500 tokens et prend 2 à 4 s, soit au plus environ 3 lots par minute. Budget fixé à 900 requêtes par jour (`config/scoring.json`), usage compté dans la collection `ai_usage`.
+- **Pré-filtre IA** : la nuit, seuls environ 3 à 13 sujets sur environ 220 dépassent la viralité 5. Ce seuil (`ai.minVirality`) pourra baisser, car le budget le permet largement.
+- **Qualité IA (premier test sur 18 sujets)** : jugements sensés. Clinton et les « Muskrats » de Musk : 66/100 ; F-16 d'Ormuz : 42/100 (actu sérieuse, faible potentiel mème) ; sujets sportifs Google Trends : 25 à 30. Les sujets sensibles (décès, torture) sont bien repérés. L'IA abrégeait les tickers (`KARN`, `TYCO`), d'où un prompt corrigé pour préférer les mots entiers.
+- **Données marché (étape 4)** : PumpPortal `subscribeTokenTrade` est **payant** (clé approvisionnée d'au moins 0,02 SOL). **DexScreener** est retenu (gratuit, 30 adresses par requête, 300 requêtes/min) : il indexe presque tout de suite les tokens pump.fun (58 sur 60 tokens de moins de 10 min). Il ne donne pas les acheteurs uniques : le nombre d'achats sur 5 min sert d'approximation. L'API frontend de pump.fun ne fonctionne pas.
+- **Holders** : `getTokenLargestAccounts` (Helius) renvoie des comptes de tokens. Le plus gros est la bonding curve (ou le pool PumpSwap après migration) : il est exclu du top 10, c'est une approximation.
+- **Accélération** : un token de moins d'une heure a toujours vol 5 min = vol 1 h (accélération 12). Elle est donc pondérée par l'activité (transactions 5 min / 30), sinon un token mort obtenait 20 points.
+- **Copies** : beaucoup de tokens portent le même ticker (ex. 12 « fomo » en 6 h). Le classement par activité choisit le plus actif.
+- **Seuil « chaud » à 70/100** : aucun sujet ne l'a atteint pendant le test de nuit (maximum 66). À calibrer avec des données de jour.
+
+## Structure du code
+
+```
+src/
+  config.js                  paramètres (délais, passerelles IPFS, durée de conservation…)
+  index.js                   point d'entrée : tokens et actus (--only=tokens|news, --dry-run, --no-buzz)
+  lib/logger.js              logs horodatés à niveaux (LOG_LEVEL, par défaut problèmes et alertes seulement)
+  lib/normalize.js           normalisation ticker, nom et mots-clés (accents, leet : B1GGIE -> BIGGIE)
+  db/mongo.js                connexion MongoDB
+  db/indexes.js              index (mint unique, TTL expireAt, symbolNorm, words…)
+  db/token-store.js          stockage MongoDB et mode dry-run
+  collectors/pumpportal.js   WebSocket PumpPortal : reconnexion et détection de silence
+  collectors/metadata.js     métadonnées IPFS : file, concurrence 5, nouvelles tentatives, passerelles de secours
+  collectors/token-collector.js  assemble flux, stockage et métadonnées
+  db/news-store.js           articles et sujets (écritures groupées), mode dry-run
+  news/fetchers.js           lecture des sources : Google Trends, Google News, RSS, Hacker News, Bluesky tendances
+  news/text.js               termes d'un article (mots et bigrammes), fréquences (IDF) sur 48 h
+  news/clusterer.js          regroupement en sujets (recouvrement pondéré, index inversé en mémoire)
+  news/scoring.js            fraîcheur /20 et viralité /25 (paramètres dans config/scoring.json)
+  news/bluesky-buzz.js       compte les mentions des sujets dans le flux Bluesky en direct (Jetstream)
+  news/news-collector.js     orchestration : interrogations, regroupement, scores toutes les minutes, fusion des doublons
+  ai/groq.js                 client Groq (JSON à schéma strict, respect des limites, comptage dans ai_usage)
+  ai/prompt.js               prompt système, schéma de réponse, construction du message (lot et sujets connus)
+  ai/story-analyzer.js       étape 3 : pré-filtre, lots, scores IA, tickers, fusion des doublons, détection « chaud »
+  matching/token-search.js   étape 4 : recherche des tokens d'un sujet (ticker exact, dé-leet, nom, mots pondérés par rareté), index inverse
+  matching/market.js         données DexScreener groupées (achats/ventes 5 min, volumes, accélération, market cap), cache 20 s
+  matching/safety.js         RugCheck, top 10 holders (Helius), part et nombre de tokens du créateur ; cache 10 min
+  matching/verifier.js       vérification Groq groupée par sujet : yes / no / uncertain, cache par (sujet, token)
+  matching/candidate-score.js  score final /100 et raisons d'élimination
+  matching/matcher.js        orchestration : sujets surveillés toutes les 30 s, nouveaux tokens, sujets devenus chauds, alertes
+  db/matching-store.js       collections candidates (TTL 7 jours) et alerts (status pending_send)
+  telegram/client.js         API Bot Telegram : messages HTML, 1 message/s, nouvelles tentatives (429 retry_after, 5xx, réseau)
+  telegram/format.js         mise en forme d'une alerte (actu, marché, sécurité, correspondance, verdict IA, liens)
+  telegram/notifier.js       étape 5 : envoie les alertes pending_send (réservation atomique), expire celles de plus de 10 min
+  tracking/tracker.js        étape 6 : suivi du market cap des alertes et des témoins (collection tracking), réponses Telegram à +1 h et +6 h
+config/
+  sources.json               sources d'actus et fréquences d'interrogation (modifiable)
+  scoring.json               seuils de regroupement et barème des scores (modifiable)
+  matching.json              seuils du matching, de la sécurité, du score final, des alertes et de l'envoi Telegram (modifiable)
+scripts/
+  test-sources.js            test de toutes les sources (npm run test:sources)
+  token-stats.js             bilan des tokens collectés (npm run stats)
+  stories.js                 meilleurs sujets avec le détail de leurs scores (npm run stories -- --detail --analyzed)
+  ai-test.js                 analyse IA de vrais sujets sans rien enregistrer (npm run ai:test -- --limit 30 --all)
+  match-test.js              matching de vrais sujets sans rien enregistrer (npm run match:test -- --all, --terms=a,b, --no-verify)
+  telegram-test.js           aperçu d'une alerte construite sur un vrai token (npm run telegram:test -- --terms=a,b), envoi avec --send
+  results.js                 bilan des résultats : alertes et témoins, par tranche de score, verdict IA, sujet chaud (npm run results -- --days 30)
+```
+
+## Journal des modifications
+
+### 2026-12-05
+- **Étape 6 : suivi des résultats.** Collection `tracking` (conservée 90 jours). Deux types de suivi :
+  - **alerte** : chaque token alerté ;
+  - **témoin** : le meilleur candidat non éliminé de chaque sujet surveillé, alerté ou non, s'il a au moins 30/100 et 5 achats sur 5 min. Il sert à mesurer ce que les seuils laissent passer.
+  Le market cap est relevé toutes les 5 min pendant 24 h : points de contrôle à +15 min, +1 h, +6 h et +24 h (multiple par rapport au départ), plus le maximum et le minimum observés. Un token disparu de DexScreener garde son dernier market cap connu (marqué `stale`). Pour les alertes reçues, réponse Telegram silencieuse à +1 h et +6 h (multiple actuel et maximum), jamais en double ni avec plus d'une heure de retard. Nouveau script `npm run results` : médianes, part en hausse, ×2, divisé par 2, maximum ×2, ×5, ×10, pour les alertes et pour les témoins par tranche de score, sujet chaud ou non et verdict IA. Réglages dans la section `tracking` de `config/matching.json`.
+- Tests : suivi d'un vrai token (alerte et témoin), départ simulé 70 min plus tôt avec un market cap de départ divisé par 2. Points de contrôle `m15` et `h1` à ×2, un seul message de suivi en réponse à l'alerte (faux client), pas de doublon au passage suivant, bilan correct. Documents de test supprimés.
+- L'utilisateur a relancé `npm start` avec les étapes 4 et 5 ; l'étape 6 demande une nouvelle relance.
+- **Logs allégés** (demande de l'utilisateur : la console saturait). Niveaux `info` < `notice` < `warn` < `error` dans `src/lib/logger.js`, réglés par `LOG_LEVEL` (par défaut `notice`). Par défaut : seulement les problèmes, la ligne de démarrage, les alertes 🎯 et leur envoi Telegram. Stats chaque minute, titres des sujets, tokens liés : uniquement avec `--verbose` ou `LOG_LEVEL=info`. Le dry-run affiche toujours tout. Une source d'actus en panne n'est signalée qu'au début, puis rappelée toutes les 30 min, avec un message quand elle revient.
+- **Étape 5 : alertes Telegram.** Les alertes `pending_send` sont envoyées toutes les 10 s, et tout de suite quand le matcher en crée une. Réservation atomique (`pending_send` → `sending` → `sent`), donc pas de double envoi même avec deux processus. Une alerte de plus de 10 min n'est plus envoyée (`expired`, marché périmé). Échecs : 3 tentatives, abandon immédiat sur 400/403 (`failed`, `lastError`). Message HTML : token, score, actu (titre, résumé, âge, lien vers l'article), marché 5 min, sécurité, correspondance, verdict IA, adresse et liens pump.fun, DexScreener et RugCheck, mention « pas un conseil d'achat ». Options `--no-telegram`. Réglages dans la section `telegram` de `config/matching.json`. Nouveau script `npm run telegram:test` (aperçu, envoi avec `--send`).
+- Correctif étape 4 : le meilleur candidat au score final est toujours contrôlé (sécurité et IA), même s'il n'était pas dans la première sélection, et aucune alerte ne part sans contrôle de sécurité. Découvert sur l'aperçu : `$GTA 6`, très actif mais moins bien correspondant, n'avait pas été vérifié.
+- Les alertes contiennent maintenant le lien d'un article, les sources et l'heure de l'actu. La liquidité n'est affichée qu'après migration (DexScreener renvoie 0 sur la bonding curve).
+- Tests : aperçu construit sur un vrai token, envoi, expiration et échec testés sur la base avec un faux client Telegram (documents de test supprimés). Aucun message réel envoyé : à faire par l'utilisateur avec `npm run telegram:test -- --send`.
+- **Étape 4 : matching et sélection.** Pour chaque sujet analysé (score ≥ 50, moins de 6 h, non sensible, 20 au plus), toutes les 30 s : recherche des tokens des 48 dernières heures (ticker exact +40, dé-leet +25, nom exact +30, mots du nom pondérés par leur rareté, description seulement en complément), puis marché DexScreener, sécurité (RugCheck, holders Helius, créateur) et vérification IA sur les 10 plus actifs. Score final /100 : correspondance 30, achats 5 min 25, accélération 20, holders 15, ratio achats/ventes et réseaux 10. Éliminations : danger RugCheck, top 10 > 30 %, créateur > 15 %, créateur ≥ 10 tokens en 48 h, verdict IA « no », token créé plus de 2 h avant l'actu (sauf ticker exact actif). Alerte (collection `alerts`, statut `pending_send`) si le sujet est chaud, le meilleur candidat ≥ 60/100 avec au moins 20 achats sur 5 min et un verdict yes ou uncertain ; une alerte au plus par sujet toutes les 30 min. Le token alerté perd son `expireAt`.
+- Réactivité : chaque nouveau token est comparé aux sujets surveillés (index inverse), et le sujet est réévalué 1 min plus tard (le temps que DexScreener l'indexe). Un sujet qui devient chaud est évalué tout de suite (`onHot`).
+- Le collecteur de tokens enregistre maintenant `initialBuy` (tokens achetés par le créateur) et `bondingCurveKey`, et émet un événement `inserted`. Option `--no-match`. Nouveau script `npm run match:test`.
+- Tests : recherche en environ 300 ms par sujet ; aucun token ne correspond aux sujets réels de la nuit (aucun sujet chaud). Chaîne complète testée sur un sujet fictif (`--terms=gta6,fomo,qproof`) : DexScreener, RugCheck, Helius, créateur et vérification IA OK (6 s pour le sujet). Cycle du matcher et création d'alerte testés sans écriture ; écriture des candidats testée sur la base avec un document supprimé ensuite. Pas de second collecteur lancé.
+- Bot relancé avec l'IA par l'utilisateur à 02:03 : vérifié en base. 7 sujets analysés, 2 requêtes Groq, aucun doublon, collecte des tokens toujours active (83 par heure la nuit).
+- Prompt resserré : tickers littéraux uniquement, pas de mélanges inventés (`CHIPCRASH`, `QUARTERQ`), 3 bons valent mieux que 8 faibles. Résultat : `F16`, `HORMUZ`, `BOLTON`, `SPIDERVERSE`, `NVDA`. Quelques mélanges subsistent (`GPUCRASH`). Les sujets sensibles reçoivent une liste vide. Actif au prochain redémarrage.
+- **Étape 3 : analyse IA (Groq).** Lots de 6 sujets par requête en JSON à schéma strict (`reasoning_effort: low`). Seuls les sujets de viralité ≥ 5 et de moins de 6 h sont analysés. Scores IA : mème /30, symbole /15, figure connue /10, plus `sensible`, tickers, noms, mots-clés et résumé en français. Score final /100 ; « chaud » si ≥ 70 et non sensible. Fusion des doublons : l'IA compare chaque sujet aux 15 sujets récents déjà analysés et les doublons sont fusionnés (termes, sources, signaux, articles). Nouvelle analyse quand un titre Google Trends est remplacé par un vrai titre (2 analyses maximum par sujet). Respect des limites Groq et budget quotidien. Option `--no-ai`. Nouveau script `npm run ai:test`.
+- Tests : 18 sujets réels analysés (3 requêtes, environ 6 600 tokens), intégration validée en dry-run, fusion de doublons vérifiée en mémoire. Pas de test en écriture sur la base, car `npm start` tournait déjà et deux collecteurs sur la même base créeraient des sujets en double.
+- Affichage : les logs et `npm run stories` montrent le score /100, les tickers et le résumé.
+- **Étape 2 : collecte des actus.** 16 sources dans `config/sources.json`. Collections `articles` (TTL de 3 jours) et `stories` (TTL de 7 jours, `aiStatus: pending`). Regroupement par sujet, scores de fraîcheur et de viralité recalculés chaque minute, buzz Bluesky en direct. Scripts `npm run news`, `news:dry` et `stories`. `npm start` lance maintenant les tokens et les actus.
+- Correctifs du regroupement : un terme commun doit venir du titre de l'article et des titres du sujet ; les rubriques Google News partagent un même identifiant ; une republication du même titre par la même source n'est plus recomptée.
+- Performances : écritures groupées par interrogation de source (≈ 3 requêtes au lieu d'une par article).
+- La vitesse de publication utilise l'heure de publication des articles, et non l'heure de récupération.
+- Test : premier passage en 43 s, redémarrage sans doublons (sujets rechargés depuis la base). Données de test des premiers essais (148 articles, 138 sujets incomplets) effacées. Les tokens n'ont pas été touchés.
+- Reddit abandonné pour l'instant (création d'app impossible, API et RSS bloqués sans app). Ajout des tendances Bluesky comme source, testées OK. Test des sources : 21 OK, 0 échec.
+- MongoDB passé d'Atlas à **Railway** : `.env.example`, README et commentaires mis à jour. Connexion testée.
+- Test des sources : Helius testé sur un token pump.fun récent au lieu de BONK (trop de holders). Résultat : 20 OK, 0 échec.
+- Étape 1 testée sur la vraie base : 14 tokens enregistrés en environ 1,5 min, 93 % de métadonnées OK, index créés (dont le TTL).
+- Correctif : un token sans `uri` a désormais le statut `none` (et non `failed`).
+- Correctif : le rythme affiché par `[stats]` et `npm run stats` tient compte de la durée réelle des données.
+- Création de ce fichier `agent.md`.
+
+### 2026-12-04
+- Étape 1 : collecteur PumpPortal (reconnexion, coupures enregistrées dans `collector_gaps`), métadonnées IPFS, normalisation, index MongoDB avec TTL de 48 h, mode `--dry-run` et script de statistiques.
+- Étape 0 : création du projet (`package.json`, `.env.example`, `.gitignore`, README) et script `test-sources.js`. Sources validées, CNN et CoinDesk retirés.

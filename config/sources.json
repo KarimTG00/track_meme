@@ -1,0 +1,22 @@
+{
+  "_comment": "Sources d'actus. type : google_trends | google_news | rss | hackernews | bluesky_trends. intervalSec : fréquence d'interrogation. enabled:false pour couper une source.",
+  "maxArticleAgeHours": 6,
+  "sources": [
+    { "name": "Google Trends US", "type": "google_trends", "url": "https://trends.google.com/trending/rss?geo=US", "intervalSec": 120 },
+    { "name": "Google News US", "type": "google_news", "url": "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en", "intervalSec": 120 },
+    { "name": "Google News Divertissement", "type": "google_news", "url": "https://news.google.com/rss/headlines/section/topic/ENTERTAINMENT?hl=en-US&gl=US&ceid=US:en", "intervalSec": 180 },
+    { "name": "Google News Tech", "type": "google_news", "url": "https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-US&gl=US&ceid=US:en", "intervalSec": 180 },
+    { "name": "Google News Monde", "type": "google_news", "url": "https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-US&gl=US&ceid=US:en", "intervalSec": 180 },
+    { "name": "Bluesky tendances", "type": "bluesky_trends", "url": "https://public.api.bsky.app/xrpc/app.bsky.unspecced.getTrends?limit=25", "intervalSec": 120 },
+    { "name": "Hacker News", "type": "hackernews", "url": "https://hacker-news.firebaseio.com/v0/topstories.json", "intervalSec": 180, "maxItems": 30 },
+    { "name": "TMZ", "type": "rss", "url": "https://www.tmz.com/rss.xml", "intervalSec": 180 },
+    { "name": "Daily Mail", "type": "rss", "url": "https://www.dailymail.co.uk/home/index.rss", "intervalSec": 180 },
+    { "name": "NY Post", "type": "rss", "url": "https://nypost.com/feed/", "intervalSec": 180 },
+    { "name": "BBC News", "type": "rss", "url": "https://feeds.bbci.co.uk/news/rss.xml", "intervalSec": 180 },
+    { "name": "NBC News", "type": "rss", "url": "https://feeds.nbcnews.com/nbcnews/public/news", "intervalSec": 180 },
+    { "name": "Fox News", "type": "rss", "url": "https://moxie.foxnews.com/google-publisher/latest.xml", "intervalSec": 180 },
+    { "name": "Cointelegraph", "type": "rss", "url": "https://cointelegraph.com/rss", "intervalSec": 180 },
+    { "name": "Decrypt", "type": "rss", "url": "https://decrypt.co/feed", "intervalSec": 180 },
+    { "name": "The Verge", "type": "rss", "url": "https://www.theverge.com/rss/index.xml", "intervalSec": 300 }
+  ]
+}

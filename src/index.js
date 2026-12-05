@@ -1,0 +1,184 @@
+// Point d'entrée.
+//   npm start             -> tokens + actus, enregistrés dans MongoDB (Railway)
+//   npm run tokens        -> seulement la collecte des tokens pump.fun (étape 1)
+//   npm run news          -> seulement la collecte des actus (étape 2)
+//   npm run collect:dry / npm run news:dry -> sans base, affichage console
+// Options : --dry-run, --only=tokens|news, --no-buzz (désactive le comptage Bluesky en direct),
+//           --no-ai (désactive l'analyse Groq de l'étape 3), --no-match (désactive le matching de l'étape 4),
+//           --no-telegram (alertes enregistrées mais pas envoyées),
+//           --verbose (affiche tous les logs : stats chaque minute, sujets, tokens liés ; sinon problèmes seulement)
+import { config } from './config.js';
+import { log } from './lib/logger.js';
+import { connectMongo, closeMongo } from './db/mongo.js';
+import { ensureIndexes } from './db/indexes.js';
+import { MongoTokenStore, DryRunStore } from './db/token-store.js';
+import { MongoNewsStore, DryRunNewsStore } from './db/news-store.js';
+import { TokenCollector } from './collectors/token-collector.js';
+import { NewsCollector } from './news/news-collector.js';
+import { GroqClient, MongoUsageStore } from './ai/groq.js';
+import { StoryAnalyzer } from './ai/story-analyzer.js';
+import { MongoMatchingStore } from './db/matching-store.js';
+import { Matcher } from './matching/matcher.js';
+import { MarketData } from './matching/market.js';
+import { SafetyChecker } from './matching/safety.js';
+import { CandidateVerifier } from './matching/verifier.js';
+import { matchingConfig } from './matching/token-search.js';
+import { TelegramClient } from './telegram/client.js';
+import { AlertNotifier } from './telegram/notifier.js';
+import { OutcomeTracker } from './tracking/tracker.js';
+
+const DRY = process.argv.includes('--dry-run');
+const ONLY = process.argv.find((a) => a.startsWith('--only='))?.split('=')[1];
+const RUN_TOKENS = !ONLY || ONLY === 'tokens';
+const RUN_NEWS = !ONLY || ONLY === 'news';
+// Logs : problèmes seulement par défaut (LOG_LEVEL=info pour tout voir). Le mode dry-run sert à regarder : il montre tout.
+if (process.argv.includes('--verbose') || (DRY && !process.env.LOG_LEVEL)) process.env.LOG_LEVEL = 'info';
+
+let db;
+if (DRY) {
+  log.info('Mode dry-run : rien n\'est enregistré');
+} else {
+  db = await connectMongo();
+  await ensureIndexes(db);
+  await MongoNewsStore.ensureIndexes(db);
+  await MongoMatchingStore.ensureIndexes(db);
+  await OutcomeTracker.ensureIndexes(db);
+}
+
+const startedAt = Date.now();
+const uptime = () => `${Math.round((Date.now() - startedAt) / 60000)} min`;
+const timers = [];
+let tokens;
+let news;
+let analyzer;
+let matcher;
+let notifier;
+let tracker;
+
+if (RUN_TOKENS) {
+  tokens = new TokenCollector(DRY ? new DryRunStore() : new MongoTokenStore(db));
+  await tokens.start();
+  let last = { ...tokens.stats };
+  timers.push(setInterval(() => {
+    const s = tokens.stats;
+    const m = tokens.metadata.stats;
+    const perMin = Math.round(((s.inserted - last.inserted) * 60_000) / config.statsIntervalMs);
+    last = { ...s };
+    log.info(
+      `[tokens] ${perMin}/min (~${perMin * 1440}/jour) | total ${s.inserted}, doublons ${s.duplicates}, erreurs ${s.errors}, trous ${s.gaps}` +
+      ` | métadonnées ok ${m.ok}, échec ${m.failed}, nouvelles tentatives ${m.retries}, en file ${tokens.metadata.pending} | ${uptime()}`,
+    );
+  }, config.statsIntervalMs));
+}
+
+if (RUN_NEWS) {
+  news = new NewsCollector(DRY ? new DryRunNewsStore() : new MongoNewsStore(db), { buzz: !process.argv.includes('--no-buzz') });
+  await news.start();
+
+  if (process.argv.includes('--no-ai')) {
+    log.info('Analyse IA désactivée (--no-ai)');
+  } else if (!process.env.GROQ_API_KEY) {
+    log.warn("GROQ_API_KEY absent : pas d'analyse IA");
+  } else {
+    const usageStore = DRY ? null : new MongoUsageStore(db);
+    analyzer = new StoryAnalyzer(news, new GroqClient({ usageStore }), { usageStore });
+    analyzer.start();
+    log.info(`Analyse IA active (modèle ${analyzer.groq.model})`);
+  }
+  timers.push(setInterval(() => {
+    const s = news.stats;
+    const b = news.buzz?.stats;
+    const failing = [...news.sourceStats].filter(([, v]) => v.lastError).map(([k]) => k);
+    log.info(
+      `[actus] articles ${s.newArticles} (trop vieux ignorés ${s.tooOld}) | sujets créés ${s.newStories}, rattachements ${s.attached}, actifs ${news.clusterer.stories.size}` +
+      (b ? ` | Bluesky ${b.posts} posts lus, ${b.matches} mentions` : '') +
+      (failing.length ? ` | sources en échec : ${failing.join(', ')}` : '') + ` | ${uptime()}`,
+    );
+    if (analyzer) {
+      const a = analyzer.stats;
+      log.info(`[ia] requêtes ${a.requests}, sujets analysés ${a.analyzed}, doublons fusionnés ${a.duplicates}, chauds ${a.hot}, erreurs ${a.errors}, tokens ${a.tokens} | en attente ${analyzer.candidates().length}`);
+    }
+    for (const st of news.top(3)) {
+      const sc = st.scores;
+      const score = sc.total !== undefined ? `${sc.total}/100${sc.hot ? ' 🔥' : ''}` : `${sc.codeTotal}/45 (sans IA)`;
+      const tickers = st.ai?.tickers?.length ? `  [${st.ai.tickers.slice(0, 4).join(', ')}]` : '';
+      log.info(`   ${score}  « ${st.title.slice(0, 70)} »  (${st.sources.size} sources, ${st.articleCount} articles)${tickers}`);
+    }
+  }, config.statsIntervalMs));
+}
+
+// Étape 4 : matching actu -> tokens. Besoin des tokens, des actus et de la base.
+if (RUN_TOKENS && RUN_NEWS && !DRY && !process.argv.includes('--no-match')) {
+  const tokensCol = db.collection('tokens');
+  const usageStore = analyzer?.usageStore ?? null;
+  matcher = new Matcher({
+    news,
+    tokens,
+    tokensCol,
+    store: new MongoMatchingStore(db),
+    market: new MarketData(),
+    safety: new SafetyChecker({ tokensCol }),
+    verifier: analyzer ? new CandidateVerifier(analyzer.groq, { usageStore }) : null,
+  });
+  if (analyzer) analyzer.onHot = (story) => matcher.refreshSoon(story);
+
+  // Étape 5 : envoi des alertes sur Telegram.
+  let telegram = null;
+  if (process.argv.includes('--no-telegram')) {
+    log.info('Envoi Telegram désactivé (--no-telegram) : les alertes restent en attente dans la collection alerts');
+  } else if (!process.env.TELEGRAM_BOT_TOKEN || !process.env.TELEGRAM_CHAT_ID) {
+    log.warn('TELEGRAM_BOT_TOKEN ou TELEGRAM_CHAT_ID absent : alertes non envoyées');
+  } else {
+    telegram = new TelegramClient();
+    notifier = new AlertNotifier(db, telegram);
+    matcher.onAlert = () => notifier.flush();
+    await notifier.start();
+    log.info('Alertes Telegram actives');
+  }
+
+  // Étape 6 : suivi des résultats (alertes et témoins), messages de suivi en réponse aux alertes.
+  tracker = new OutcomeTracker(db, matcher.market, { telegram });
+  matcher.tracker = tracker;
+  tracker.start();
+  matcher.start();
+  log.info(`Matching actif (sujets analysés >= ${matchingConfig.watch.minTotal}/100, rafraîchis toutes les ${matchingConfig.watch.refreshSec} s)`);
+  timers.push(setInterval(() => {
+    const m = matcher.stats;
+    log.info(
+      `[matching] sujets surveillés ${matcher.watched().length}, évaluations ${m.evaluations}, candidats ${m.candidates}, nouveaux tokens liés ${m.newTokenHits}, alertes ${m.alerts}, erreurs ${m.errors}` +
+      ` | DexScreener ${matcher.market.stats.requests} req., sécurité ${matcher.safety.stats.checks}, vérif. IA ${matcher.verifier?.stats.requests ?? 0}` +
+      (notifier ? ` | Telegram envoyées ${notifier.stats.sent}, échecs ${notifier.stats.failed}, expirées ${notifier.stats.expired}` : '') +
+      ` | suivis ${tracker.stats.tracked}, messages de suivi ${tracker.stats.followUps}`,
+    );
+    for (const { story, r } of matcher.top(3)) {
+      const activity = r.market ? `${r.market.buys5m} achats 5 min` : 'pas sur DexScreener';
+      const why = r.eliminated.length ? ` (${r.eliminated[0]})` : '';
+      log.info(`   ${r.final}/100 ${r.eliminated.length ? '✗' : '✓'} $${r.token.symbol} « ${r.token.name.slice(0, 30)} » ${activity} <- « ${story.title.slice(0, 50)} »${why}`);
+    }
+  }, config.statsIntervalMs));
+}
+
+{
+  const parts = [tokens && 'tokens', news && 'actus', analyzer && 'IA', matcher && 'matching', notifier && 'Telegram', tracker && 'suivi des résultats'].filter(Boolean);
+  log.notice(`track_meme démarré : ${parts.join(', ')}.` + (log.verbose ? '' : ' Seuls les problèmes et les alertes s\'affichent (--verbose ou LOG_LEVEL=info pour tout voir).'));
+}
+
+let stopping = false;
+async function shutdown(signal) {
+  if (stopping) return;
+  stopping = true;
+  log.info(`${signal} reçu, arrêt…`);
+  for (const t of timers) clearInterval(t);
+  tokens?.stop();
+  news?.stop();
+  analyzer?.stop();
+  matcher?.stop();
+  notifier?.stop();
+  tracker?.stop();
+  // Laisse quelques secondes aux écritures en cours.
+  await new Promise((r) => setTimeout(r, 2000));
+  if (!DRY) await closeMongo();
+  process.exit(0);
+}
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));

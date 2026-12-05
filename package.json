@@ -1,0 +1,30 @@
+{
+  "name": "track-meme",
+  "version": "0.1.0",
+  "description": "Bot qui détecte les actus chaudes et les memecoins pump.fun associés, alertes Telegram",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node --no-deprecation src/index.js",
+    "tokens": "node --no-deprecation src/index.js --only=tokens",
+    "news": "node --no-deprecation src/index.js --only=news",
+    "collect:dry": "node --no-deprecation src/index.js --only=tokens --dry-run",
+    "news:dry": "node --no-deprecation src/index.js --only=news --dry-run",
+    "stats": "node --no-deprecation scripts/token-stats.js",
+    "stories": "node --no-deprecation scripts/stories.js",
+    "ai:test": "node --no-deprecation scripts/ai-test.js",
+    "test:sources": "node --no-deprecation scripts/test-sources.js",
+    "test:sources:free": "node --no-deprecation scripts/test-sources.js --free-only",
+    "match:test": "node --no-deprecation scripts/match-test.js",
+    "telegram:test": "node --no-deprecation scripts/telegram-test.js",
+    "results": "node --no-deprecation scripts/results.js"
+  },
+  "dependencies": {
+    "groq-sdk": "^1.6.0",
+    "mongodb": "^7.10.0",
+    "rss-parser": "^3.13.0"
+  }
+}
