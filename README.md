@@ -97,6 +97,11 @@ Options de `npm start` : `-- --no-ai` (sans IA), `-- --no-buzz` (sans comptage B
 - Une alerte non envoyée après 10 min est abandonnée (`expired`) : les chiffres du marché seraient périmés. Après 3 échecs, ou si le bot est bloqué, elle passe en `failed` (raison dans `lastError`).
 - Réglages : section `telegram` de `config/matching.json`. Option `-- --no-telegram` pour enregistrer les alertes sans les envoyer.
 - Test : `npm run telegram:test` affiche un exemple de message construit sur un vrai token ; `npm run telegram:test -- --send` l'envoie (marqué TEST).
+- **Commandes** à envoyer au bot :
+  - `/recap` : matchs des dernières 24 h, alertés 🎯 ou témoins 👀, avec score, sujet, résultat (multiple actuel et maximum) et adresse du token (un appui la copie) ;
+  - `/recap 6` : même chose sur les 6 dernières heures (de 1 à 168) ;
+  - `/help` : aide.
+  Seul le chat `TELEGRAM_CHAT_ID` reçoit une réponse.
 
 ## Étape 6 : suivi des résultats
 

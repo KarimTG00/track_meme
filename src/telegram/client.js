@@ -10,7 +10,7 @@ export class TelegramClient {
     this.lastSendAt = 0;
   }
 
-  async #call(method, body, attempts = 3) {
+  async #call(method, body, attempts = 3, timeoutMs = 15_000) {
     for (let i = 1; ; i++) {
       let data;
       try {
@@ -18,7 +18,7 @@ export class TelegramClient {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(15_000),
+          signal: AbortSignal.timeout(timeoutMs),
         });
         data = await res.json();
       } catch (err) {
@@ -56,5 +56,15 @@ export class TelegramClient {
       disable_notification: silent,
       ...(replyTo ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}),
     });
+  }
+
+  // Attente longue des nouveaux messages reçus par le bot (une seule tentative : la boucle d'appel gère les erreurs).
+  getUpdates(offset, waitSec = 25) {
+    return this.#call('getUpdates', { offset, timeout: waitSec, allowed_updates: ['message'] }, 1, (waitSec + 10) * 1000);
+  }
+
+  // Liste des commandes affichée dans le menu « / » de Telegram.
+  setMyCommands(commands) {
+    return this.#call('setMyCommands', { commands });
   }
 }

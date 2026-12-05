@@ -56,7 +56,7 @@ Repérer les actus chaudes, les faire analyser par une IA (score et tickers prob
 - [ ] Critère de réussite à fixer avec l'utilisateur (ex. médiane du maximum ≥ ×2 et moins de la moitié des alertes divisées par 2 à 1 h)
 
 ### Plus tard
-- [ ] Étape 5 (optionnel) : résumé périodique des meilleurs candidats même sans alerte, commandes du bot (`/status`, `/top`)
+- [ ] Étape 5 (optionnel) : résumé périodique automatique, autres commandes (`/status`, `/top`). `/recap` existe déjà
 - [ ] Étape 6 : maximum relevé toutes les 5 min seulement (les pics très courts échappent). Possible plus tard avec les bougies d'une API de prix
 - [ ] Étape 4 : PumpPortal `subscribeTokenTrade` (payant : clé approvisionnée d'au moins 0,02 SOL) pour l'activité des toutes premières minutes et les acheteurs uniques
 - [ ] Étape 4 : part du créateur calculée depuis `initialBuy`, enregistré seulement pour les tokens collectés après le redémarrage du 5 décembre
@@ -118,6 +118,7 @@ src/
   telegram/client.js         API Bot Telegram : messages HTML, 1 message/s, nouvelles tentatives (429 retry_after, 5xx, réseau)
   telegram/format.js         mise en forme d'une alerte (actu, marché, sécurité, correspondance, verdict IA, liens)
   telegram/notifier.js       étape 5 : envoie les alertes pending_send (réservation atomique), expire celles de plus de 10 min
+  telegram/commands.js       commandes /recap [heures] et /help (getUpdates, chat autorisé seulement)
   tracking/tracker.js        étape 6 : suivi du market cap des alertes et des témoins (collection tracking), réponses Telegram à +1 h et +6 h
 config/
   sources.json               sources d'actus et fréquences d'interrogation (modifiable)
@@ -136,6 +137,12 @@ scripts/
 ## Journal des modifications
 
 ### 2026-12-05
+- **Commandes Telegram** (demande de l'utilisateur) :
+  - `/recap [heures]` (24 h par défaut, 1 à 168) : matchs suivis, alertés 🎯 ou témoins 👀. Pour chacun : token, score, verdict IA, sujet, market cap de départ, multiple actuel, maximum, âge, et **adresse du token** (copiable d'un appui). Découpé en plusieurs messages si la liste est longue, 40 matchs au plus ;
+  - `/help` : aide.
+  Lecture par attente longue `getUpdates` dans le bot (`src/telegram/commands.js`). Seul le chat `TELEGRAM_CHAT_ID` est servi, et les commandes de plus de 2 min (bot arrêté) sont ignorées. Menu « / » enregistré au démarrage. **Ne jamais appeler `getUpdates` en local** : ça volerait les commandes au bot de Railway (409). `npm run results` affiche aussi l'adresse de chaque token suivi.
+- Test : faux client, vraie base. Récap et aide envoyés ; autre chat et message trop vieux ignorés ; 60 faux matchs découpés en 3 messages.
+- Observation : premier témoin réel, `$Doge` « Libdogecoin » rattaché au sujet Clinton / Musk « Muskrats » avec un verdict IA « yes ». Lien discutable (DOGE renvoie au département de Musk) : à surveiller sur d'autres cas avant d'ajuster le prompt de vérification.
 - **Correctif : reconnexion PumpPortal bloquée.** Sur Railway, après une déconnexion à 02:18:54 UTC, la nouvelle connexion n'a ni réussi ni échoué : plus aucun token enregistré, sans autre message. Le code ne surveillait le silence qu'une fois la connexion ouverte. Maintenant :
   - une connexion sans réponse après 15 s est abandonnée et retentée ;
   - une connexion silencieuse depuis 90 s est abandonnée sans attendre son événement de fermeture (qui peut ne jamais arriver) ;

@@ -64,6 +64,7 @@ if (listN > 0 && docs.length) {
     const cps = CPS.map((c) => fx(d.checkpoints?.[c]?.x)).join(' ');
     const mc = `${Math.round(d.entryMc).toLocaleString('fr-FR')} $`.padStart(11);
     console.log(`   ${d.kind === 'alert' ? '🎯 alerte' : '👀 témoin'} ${String(d.final).padStart(3)}  ${(`$${d.symbol}`).slice(0, 15).padEnd(15)} ${mc}  ${cps} ${fx(maxX(d))}  ${d.storyTitle.slice(0, 45)}`);
+    console.log(`                  ${d.mint}`);
   }
 }
 await closeMongo();

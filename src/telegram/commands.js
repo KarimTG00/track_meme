@@ -1,0 +1,142 @@
+// Commandes Telegram reçues par le bot (attente longue getUpdates, pas de webhook).
+//   /recap [heures]  -> matchs suivis (alertes et témoins) des dernières heures (24 par défaut), avec l'adresse de chaque token
+//   /help            -> aide
+// Seul le chat TELEGRAM_CHAT_ID est servi : les messages des autres chats sont ignorés.
+import { log } from '../lib/logger.js';
+import { multiple } from '../tracking/tracker.js';
+
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const MAX_MSG = 3800; // limite Telegram : 4096 caractères par message
+const MAX_ITEMS = 40;
+
+const usd = (x) => (x == null ? '?' : x >= 1e6 ? `${(x / 1e6).toFixed(2)} M$` : x >= 1e3 ? `${(x / 1e3).toFixed(1)} k$` : `${Math.round(x)} $`);
+const fx = (x) => (x == null ? '?' : `×${x.toFixed(2)}`);
+const ago = (d, now) => {
+  const m = Math.round((now - new Date(d).getTime()) / 60000);
+  return m < 60 ? `${m} min` : `${(m / 60).toFixed(1)} h`;
+};
+const trend = (x) => (x == null ? '⚫' : x >= 2 ? '🚀' : x >= 1 ? '🟢' : x >= 0.5 ? '🟠' : '🔴');
+
+// docs : documents de la collection tracking, du plus récent au plus ancien. Renvoie une liste de messages HTML.
+export function buildRecap(docs, { hours, now = Date.now(), candidatesCount = null } = {}) {
+  const alerts = docs.filter((d) => d.kind === 'alert').length;
+  const head = [
+    `📋 <b>Récap des ${hours} dernières heures</b>`,
+    `${docs.length} match(s) suivi(s) : ${alerts} alerte(s) 🎯, ${docs.length - alerts} témoin(s) 👀` +
+      (candidatesCount != null ? ` · ${candidatesCount} candidat(s) évalué(s) au total` : ''),
+  ];
+  if (!docs.length) {
+    head.push('', 'Aucun match suivi sur cette période. Un témoin est suivi quand le meilleur candidat d\'un sujet a au moins 30/100 et 5 achats sur 5 min.');
+    return [head.join('\n')];
+  }
+  head.push('<i>×1 = market cap de départ. Touche une adresse pour la copier.</i>');
+
+  const blocks = docs.slice(0, MAX_ITEMS).map((d) => {
+    const now_ = multiple(d.lastMc, d.entryMc);
+    const max = multiple(d.maxMc, d.entryMc);
+    const verdict = d.verdict ? ` · IA ${d.verdict}` : '';
+    return [
+      `${d.kind === 'alert' ? '🎯' : '👀'} <b>$${esc(d.symbol)}</b> · ${esc(d.name).slice(0, 40)} · ${d.final}/100${verdict}`,
+      `📰 ${esc(d.storyTitle).slice(0, 90)}`,
+      `${trend(now_)} MC départ ${usd(d.entryMc)} → ${fx(now_)} · max ${fx(max)} · il y a ${ago(d.startedAt, now)}${d.status === 'done' ? ' (terminé)' : ''}`,
+      `<code>${esc(d.mint)}</code>`,
+    ].join('\n');
+  });
+  if (docs.length > MAX_ITEMS) blocks.push(`… et ${docs.length - MAX_ITEMS} autre(s). Bilan complet : npm run results`);
+
+  // Découpe en plusieurs messages sans couper un match en deux.
+  const messages = [];
+  let cur = head.join('\n');
+  for (const b of blocks) {
+    if (cur.length + b.length + 2 > MAX_MSG) {
+      messages.push(cur);
+      cur = b;
+    } else {
+      cur += `\n\n${b}`;
+    }
+  }
+  messages.push(cur);
+  return messages;
+}
+
+const HELP = [
+  '🤖 <b>track_meme</b> : commandes',
+  '/recap : matchs des dernières 24 h (alertés 🎯 ou non 👀), avec résultat et adresse du token',
+  '/recap 6 : même chose sur les 6 dernières heures (1 à 168)',
+  '/help : cette aide',
+].join('\n');
+
+export class TelegramCommands {
+  constructor(db, telegram) {
+    this.tracking = db.collection('tracking');
+    this.candidates = db.collection('candidates');
+    this.telegram = telegram;
+    this.stopped = false;
+    this.offset = 0;
+    this.stats = { commands: 0, errors: 0 };
+  }
+
+  async start() {
+    await this.telegram.setMyCommands([
+      { command: 'recap', description: 'Matchs récents (alertés ou non) avec adresse' },
+      { command: 'help', description: 'Aide' },
+    ]).catch((e) => log.warn(`Telegram : menu des commandes non enregistré (${e.message})`));
+    this.#loop();
+  }
+
+  stop() { this.stopped = true; }
+
+  async #loop() {
+    let failingSince = null;
+    while (!this.stopped) {
+      try {
+        const updates = await this.telegram.getUpdates(this.offset);
+        failingSince = null;
+        for (const u of updates) {
+          this.offset = u.update_id + 1;
+          await this.#handle(u.message);
+        }
+      } catch (err) {
+        // 409 : un autre processus lit les messages (ex. chevauchement pendant un redéploiement). On réessaie.
+        const now = Date.now();
+        if (!failingSince) failingSince = now;
+        else if (now - failingSince > 120_000) {
+          log.warn(`Telegram : lecture des commandes en échec depuis ${Math.round((now - failingSince) / 60000)} min (${err.message})`);
+          failingSince = now;
+        }
+        await sleep(5000);
+      }
+    }
+  }
+
+  async #handle(msg) {
+    if (!msg?.text || String(msg.chat?.id) !== String(this.telegram.chatId)) return;
+    // Ignore les commandes envoyées pendant que le bot était arrêté depuis plus de 2 min.
+    if (Date.now() / 1000 - msg.date > 120) return;
+    const [cmd, arg] = msg.text.trim().split(/\s+/);
+    const name = cmd.toLowerCase().replace(/@.*$/, '');
+    try {
+      if (name === '/recap') {
+        this.stats.commands++;
+        const hours = Math.min(168, Math.max(1, Number(arg) || 24));
+        for (const html of await this.recap(hours)) await this.telegram.sendMessage(html, { silent: true });
+      } else if (name === '/help' || name === '/start') {
+        this.stats.commands++;
+        await this.telegram.sendMessage(HELP, { silent: true });
+      }
+    } catch (err) {
+      this.stats.errors++;
+      log.warn(`Telegram : commande ${name} en échec (${err.message})`);
+    }
+  }
+
+  async recap(hours, now = Date.now()) {
+    const since = new Date(now - hours * 3600_000);
+    const [docs, candidatesCount] = await Promise.all([
+      this.tracking.find({ startedAt: { $gte: since } }).sort({ startedAt: -1 }).toArray(),
+      this.candidates.countDocuments({ updatedAt: { $gte: since } }),
+    ]);
+    return buildRecap(docs, { hours, now, candidatesCount });
+  }
+}

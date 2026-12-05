@@ -25,6 +25,7 @@ import { CandidateVerifier } from './matching/verifier.js';
 import { matchingConfig } from './matching/token-search.js';
 import { TelegramClient } from './telegram/client.js';
 import { AlertNotifier } from './telegram/notifier.js';
+import { TelegramCommands } from './telegram/commands.js';
 import { OutcomeTracker } from './tracking/tracker.js';
 
 const DRY = process.argv.includes('--dry-run');
@@ -54,6 +55,7 @@ let analyzer;
 let matcher;
 let notifier;
 let tracker;
+let commands;
 
 if (RUN_TOKENS) {
   tokens = new TokenCollector(DRY ? new DryRunStore() : new MongoTokenStore(db));
@@ -133,7 +135,9 @@ if (RUN_TOKENS && RUN_NEWS && !DRY && !process.argv.includes('--no-match')) {
     notifier = new AlertNotifier(db, telegram);
     matcher.onAlert = () => notifier.flush();
     await notifier.start();
-    log.info('Alertes Telegram actives');
+    commands = new TelegramCommands(db, telegram);
+    await commands.start();
+    log.info('Alertes et commandes Telegram actives (/recap, /help)');
   }
 
   // Étape 6 : suivi des résultats (alertes et témoins), messages de suivi en réponse aux alertes.
@@ -175,6 +179,7 @@ async function shutdown(signal) {
   matcher?.stop();
   notifier?.stop();
   tracker?.stop();
+  commands?.stop();
   // Laisse quelques secondes aux écritures en cours.
   await new Promise((r) => setTimeout(r, 2000));
   if (!DRY) await closeMongo();
