@@ -1,0 +1,28 @@
+{
+  "_comment": "Radar de narratives : thèmes (mots des noms et tickers) dont la fréquence dans les nouveaux tokens pump.fun accélère, avec plusieurs créateurs différents. Commande Telegram /narratives, script npm run narratives.",
+  "enabled": true,
+  "intervalMin": 15,
+  "windows": [
+    { "label": "1 h", "minutes": 60, "minTokens": 5, "minCreators": 4, "minLift": 6 },
+    { "label": "6 h", "minutes": 360, "minTokens": 10, "minCreators": 6, "minLift": 4 }
+  ],
+  "baselineHours": 24,
+  "minWordLength": 3,
+  "mergeOverlap": 0.6,
+  "maxThemes": 10,
+  "ignoreWords": [
+    "the", "and", "you", "are", "not", "but", "for", "this", "that", "with", "from", "just", "all", "get", "one", "can", "will", "new", "real", "first", "last",
+    "team", "life", "world", "day", "time", "love", "money", "king", "baby", "little", "big", "super", "mini", "based", "best", "good", "bad", "community", "cto",
+    "asdf", "test", "coinx", "launch", "moon", "pumpfun", "memecoin", "crypto", "degen"
+  ],
+  "alert": {
+    "_comment": "Alerte Telegram quand un thème atteint ces valeurs, au plus une fois par thème toutes les cooldownHours, et au plus maxPerHour alertes.",
+    "enabled": true,
+    "minTokens": 8,
+    "minCreators": 6,
+    "minLift": 6,
+    "cooldownHours": 6,
+    "maxPerHour": 3
+  },
+  "retentionDays": 14
+}

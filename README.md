@@ -43,6 +43,7 @@ npm run match:test    # matching de vrais sujets SANS rien enregistrer (-- --all
 npm run telegram:test # aperçu d'une alerte (-- --send pour l'envoyer sur Telegram)
 npm run results       # bilan des résultats des alertes et des témoins (-- --days 30 --list 30)
 npm run study         # étude de tous les nouveaux tokens : taux ×2 à ×1000, stratégies à 1 $, caractéristiques (-- --days 7 --fee 2.5 --txcost 0.01)
+npm run narratives    # radar de narratives en lecture seule : thèmes qui accélèrent maintenant et historique (-- --days 7)
 ```
 
 Options de `npm start` : `-- --no-ai` (sans IA), `-- --no-buzz` (sans comptage Bluesky en direct), `-- --no-match` (sans matching), `-- --no-telegram` (alertes enregistrées mais pas envoyées), `-- --verbose` (tous les logs).
@@ -101,6 +102,7 @@ Options de `npm start` : `-- --no-ai` (sans IA), `-- --no-buzz` (sans comptage B
 - **Commandes** à envoyer au bot :
   - `/recap` : matchs des dernières 24 h, alertés 🎯 ou témoins 👀, avec score, sujet, résultat (multiple actuel et maximum) et adresse du token (un appui la copie) ;
   - `/recap 6` : même chose sur les 6 dernières heures (de 1 à 168) ;
+  - `/narratives` : thèmes qui accélèrent dans les nouveaux tokens pump.fun ;
   - `/help` : aide.
   Seul le chat `TELEGRAM_CHAT_ID` reçoit une réponse.
 
@@ -148,3 +150,11 @@ Options de `npm start` : `-- --no-ai` (sans IA), `-- --no-buzz` (sans comptage B
   - DexScreener renvoie parfois un prix impossible sur la bonding curve : il est ramené au plancher (27,95 SOL de market cap) ;
   - les paliers rares demandent des semaines de données.
 - Réglages : `config/study.json`. Option `-- --no-study`. Ce n'est pas un conseil d'investissement.
+
+## Radar de narratives
+
+- Toutes les 15 min, le bot repère les mots (noms et tickers) qui reviennent de plus en plus dans les nouveaux tokens pump.fun : fréquence sur 1 h et sur 6 h comparée aux 24 h d'avant (« ×5 » = 5 fois plus fréquent).
+- Un thème compte seulement s'il vient de plusieurs créateurs différents. Les mots qui désignent les mêmes tokens sont regroupés.
+- Pour chaque thème : l'argent suit-il (tokens échangés, ×2, ×5, achats sur 5 min), les 3 meilleurs tokens avec leur adresse, et les actus liées trouvées dans nos sources. « Aucune actu » veut souvent dire que la narrative est née sur pump.fun ou sur X.
+- Alerte Telegram 🧭 quand un thème atteint 8 tokens, 6 créateurs et ×6 (une fois par thème toutes les 6 h, 3 par heure au plus). Commande `/narratives` à tout moment.
+- `npm run narratives` : même calcul en console, plus l'historique des thèmes repérés. Réglages : `config/narratives.json`. Option `-- --no-narratives`.

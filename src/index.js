@@ -7,7 +7,8 @@
 //           --no-ai (désactive l'analyse Groq de l'étape 3), --no-match (désactive le matching de l'étape 4),
 //           --no-telegram (alertes enregistrées mais pas envoyées),
 //           --verbose (affiche tous les logs : stats chaque minute, sujets, tokens liés ; sinon problèmes seulement),
-//           --no-study (désactive l'étude de tous les nouveaux tokens)
+//           --no-study (désactive l'étude de tous les nouveaux tokens),
+//           --no-narratives (désactive le radar de narratives)
 import { config } from './config.js';
 import { log } from './lib/logger.js';
 import { connectMongo, closeMongo } from './db/mongo.js';
@@ -29,6 +30,7 @@ import { AlertNotifier } from './telegram/notifier.js';
 import { TelegramCommands } from './telegram/commands.js';
 import { OutcomeTracker } from './tracking/tracker.js';
 import { TokenStudy, studyConfig } from './study/token-study.js';
+import { NarrativeRadar, radarConfig } from './narratives/radar.js';
 
 const DRY = process.argv.includes('--dry-run');
 const ONLY = process.argv.find((a) => a.startsWith('--only='))?.split('=')[1];
@@ -47,6 +49,7 @@ if (DRY) {
   await MongoMatchingStore.ensureIndexes(db);
   await OutcomeTracker.ensureIndexes(db);
   await TokenStudy.ensureIndexes(db);
+  await NarrativeRadar.ensureIndexes(db);
 }
 
 const startedAt = Date.now();
@@ -60,6 +63,7 @@ let notifier;
 let tracker;
 let commands;
 let study;
+let radar;
 
 if (RUN_TOKENS) {
   tokens = new TokenCollector(DRY ? new DryRunStore() : new MongoTokenStore(db));
@@ -82,6 +86,12 @@ if (RUN_TOKENS) {
     study = new TokenStudy(db, new MarketData());
     tokens.on('inserted', (doc) => study.enroll(doc));
     study.start();
+  }
+
+  // Radar de narratives : thèmes qui accélèrent dans les noms des nouveaux tokens. Alertes branchées sur Telegram plus bas.
+  if (!DRY && radarConfig.enabled && !process.argv.includes('--no-narratives')) {
+    radar = new NarrativeRadar(db);
+    radar.start();
   }
 }
 
@@ -147,9 +157,10 @@ if (RUN_TOKENS && RUN_NEWS && !DRY && !process.argv.includes('--no-match')) {
     notifier = new AlertNotifier(db, telegram);
     matcher.onAlert = () => notifier.flush();
     await notifier.start();
-    commands = new TelegramCommands(db, telegram);
+    if (radar) radar.telegram = telegram;
+    commands = new TelegramCommands(db, telegram, { radar });
     await commands.start();
-    log.info('Alertes et commandes Telegram actives (/recap, /help)');
+    log.info('Alertes et commandes Telegram actives (/recap, /narratives, /help)');
   }
 
   // Étape 6 : suivi des résultats (alertes et témoins), messages de suivi en réponse aux alertes.
@@ -175,7 +186,7 @@ if (RUN_TOKENS && RUN_NEWS && !DRY && !process.argv.includes('--no-match')) {
 }
 
 {
-  const parts = [tokens && 'tokens', news && 'actus', analyzer && 'IA', matcher && 'matching', notifier && 'Telegram', tracker && 'suivi des résultats', study && 'étude de tous les tokens'].filter(Boolean);
+  const parts = [tokens && 'tokens', news && 'actus', analyzer && 'IA', matcher && 'matching', notifier && 'Telegram', tracker && 'suivi des résultats', study && 'étude de tous les tokens', radar && 'radar de narratives'].filter(Boolean);
   log.notice(`track_meme démarré : ${parts.join(', ')}.` + (log.verbose ? '' : ' Seuls les problèmes et les alertes s\'affichent (--verbose ou LOG_LEVEL=info pour tout voir).'));
 }
 
@@ -193,6 +204,7 @@ async function shutdown(signal) {
   tracker?.stop();
   commands?.stop();
   study?.stop();
+  radar?.stop();
   // Laisse quelques secondes aux écritures en cours.
   await new Promise((r) => setTimeout(r, 2000));
   if (!DRY) await closeMongo();

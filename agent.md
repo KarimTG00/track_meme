@@ -31,7 +31,8 @@ Repérer les actus chaudes, les faire analyser par une IA (score et tickers prob
 | 4 | Matching et sélection | 🟡 code terminé et testé, **à observer en conditions réelles** (aucun sujet chaud cette nuit) |
 | 5 | Alertes Telegram | 🟡 code terminé et testé avec un faux client, **message de test réel à envoyer** (`npm run telegram:test -- --send`) |
 | 6 | Suivi des résultats | 🟡 actif sur Railway ; bilan avec `npm run results` |
-| 6 bis | Étude de tous les nouveaux tokens (×2 à ×1000, caractéristiques) | 🟡 code terminé et testé, **à pousser** ; rapport `npm run study` après 24 h de données |
+| 6 bis | Étude de tous les nouveaux tokens (×2 à ×1000, caractéristiques) | 🟡 actif sur Railway ; rapport `npm run study` après 24 h de données |
+| 6 ter | Radar de narratives (thèmes qui accélèrent sur pump.fun) | 🟡 code terminé et testé avec un faux client, **à pousser** ; à calibrer (seuils dans `config/narratives.json`) |
 | 7 | Test sans argent (2 à 4 semaines) | ⏳ à faire |
 | 8 | Hébergement, X et autres sources | 🟡 **hébergé sur Railway** depuis le 5 décembre (service `track_meme`, déployé depuis GitHub) ; X et autres sources plus tard |
 
@@ -120,14 +121,16 @@ src/
   telegram/client.js         API Bot Telegram : messages HTML, 1 message/s, nouvelles tentatives (429 retry_after, 5xx, réseau)
   telegram/format.js         mise en forme d'une alerte (actu, marché, sécurité, correspondance, verdict IA, liens)
   telegram/notifier.js       étape 5 : envoie les alertes pending_send (réservation atomique), expire celles de plus de 10 min
-  telegram/commands.js       commandes /recap [heures] et /help (getUpdates, chat autorisé seulement)
+  telegram/commands.js       commandes /recap [heures], /narratives et /help (getUpdates, chat autorisé seulement)
   tracking/tracker.js        étape 6 : suivi du market cap des alertes et des témoins (collection tracking), réponses Telegram à +1 h et +6 h
   study/token-study.js       étude de TOUS les nouveaux tokens pump.fun (collection token_study) : multiples, holders, instantanés
+  narratives/radar.js        radar de narratives : mots des noms de tokens qui accélèrent (créateurs distincts, argent qui suit, actus liées), alertes, collection narratives
 config/
   sources.json               sources d'actus et fréquences d'interrogation (modifiable)
   scoring.json               seuils de regroupement et barème des scores (modifiable)
   matching.json              seuils du matching, de la sécurité, du score final, des alertes et de l'envoi Telegram (modifiable)
   study.json                 fréquence des relevés, paliers, instantanés et durée de conservation de l'étude des tokens
+  narratives.json            fenêtres, seuils, mots ignorés et alertes du radar de narratives
 scripts/
   test-sources.js            test de toutes les sources (npm run test:sources)
   token-stats.js             bilan des tokens collectés (npm run stats)
@@ -137,11 +140,19 @@ scripts/
   telegram-test.js           aperçu d'une alerte construite sur un vrai token (npm run telegram:test -- --terms=a,b), envoi avec --send
   results.js                 bilan des résultats : alertes et témoins, par tranche de score, verdict IA, sujet chaud (npm run results -- --days 30)
   study.js                   rapport de l'étude : taux ×2 à ×1000, stratégies à 1 $ par token, caractéristiques (npm run study -- --days 7 --fee 2.5)
+  narratives.js              radar de narratives en lecture seule : thèmes du moment et historique (npm run narratives -- --days 7)
 ```
 
 ## Journal des modifications
 
 ### 2026-12-06
+- **Radar de narratives** (demande de l'utilisateur : repérer les narratives avant qu'elles se forment). Toutes les 15 min, le bot compare la fréquence de chaque mot des noms et tickers des nouveaux tokens pump.fun sur 1 h et 6 h à celle des 24 h d'avant.
+  - Un thème doit venir de plusieurs **créateurs différents** (anti-spam d'un seul créateur) ; les mots qui désignent les mêmes tokens sont regroupés (ex. « open (openai) »).
+  - Pour chaque thème : tokens échangés, nombre de ×2 et ×5 (depuis `token_study`), achats sur 5 min, 3 meilleurs tokens avec adresse, et actus liées des dernières 24 h (mots spécifiques seulement).
+  - **Alerte Telegram** si au moins 8 tokens, 6 créateurs et ×6 ; une fois par thème toutes les 6 h, 3 alertes par heure au plus. Historique dans la collection `narratives` (14 jours).
+  - Commande **/narratives**, script **`npm run narratives`** (lecture seule), option `--no-narratives`. Réglages : `config/narratives.json`.
+  - **Tests** : sur les vraies données, 8 thèmes en 4,7 s (qcat, open/openai, chuchu, pig, toly, chicken, mousetronauts, qbag) ; faux client Telegram : 3 alertes puis 0 au second passage, /narratives découpé en 2 messages ; collection `narratives_test` supprimée.
+  - **Au premier démarrage sur Railway**, jusqu'à 3 alertes de narratives arriveront environ 30 s après le lancement.
 - **Étude de tous les nouveaux tokens pump.fun** (demande de l'utilisateur). But : savoir quelle part des tokens fait ×2, ×5, ×10, ×100, ×1000, avec quelles caractéristiques, et ce que donnerait 1 $ misé sur chacun de 100 nouveaux tokens. Prépare un paper trading.
   - **Suivi** : chaque token pump.fun enregistré est suivi (collection `token_study`, 30 jours). Les tokens letsbonk.fun (pool `bonk`, environ 3,5 %) sont exclus.
     - Multiple = market cap en SOL (prix DexScreener × 1 milliard) / market cap en SOL à la création (après l'achat du créateur).

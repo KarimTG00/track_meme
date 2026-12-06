@@ -4,6 +4,7 @@
 // Seul le chat TELEGRAM_CHAT_ID est servi : les messages des autres chats sont ignorés.
 import { log } from '../lib/logger.js';
 import { multiple } from '../tracking/tracker.js';
+import { formatTheme } from '../narratives/radar.js';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -64,13 +65,31 @@ const HELP = [
   '🤖 <b>track_meme</b> : commandes',
   '/recap : matchs des dernières 24 h (alertés 🎯 ou non 👀), avec résultat et adresse du token',
   '/recap 6 : même chose sur les 6 dernières heures (1 à 168)',
+  '/narratives : thèmes qui accélèrent dans les nouveaux tokens pump.fun (créateurs, argent qui suit, actus liées, adresses)',
   '/help : cette aide',
 ].join('\n');
 
+// Découpe des blocs HTML en messages de moins de MAX_MSG caractères, sans couper un bloc.
+function splitBlocks(blocks) {
+  const messages = [];
+  let cur = '';
+  for (const b of blocks) {
+    if (cur && cur.length + b.length + 2 > MAX_MSG) {
+      messages.push(cur);
+      cur = b;
+    } else {
+      cur = cur ? `${cur}\n\n${b}` : b;
+    }
+  }
+  if (cur) messages.push(cur);
+  return messages;
+}
+
 export class TelegramCommands {
-  constructor(db, telegram) {
+  constructor(db, telegram, { radar = null } = {}) {
     this.tracking = db.collection('tracking');
     this.candidates = db.collection('candidates');
+    this.radar = radar;
     this.telegram = telegram;
     this.stopped = false;
     this.offset = 0;
@@ -80,6 +99,7 @@ export class TelegramCommands {
   async start() {
     await this.telegram.setMyCommands([
       { command: 'recap', description: 'Matchs récents (alertés ou non) avec adresse' },
+      { command: 'narratives', description: 'Thèmes qui accélèrent sur pump.fun' },
       { command: 'help', description: 'Aide' },
     ]).catch((e) => log.warn(`Telegram : menu des commandes non enregistré (${e.message})`));
     this.#loop();
@@ -121,6 +141,15 @@ export class TelegramCommands {
         this.stats.commands++;
         const hours = Math.min(168, Math.max(1, Number(arg) || 24));
         for (const html of await this.recap(hours)) await this.telegram.sendMessage(html, { silent: true });
+      } else if (name === '/narratives') {
+        this.stats.commands++;
+        if (!this.radar) {
+          await this.telegram.sendMessage('Radar de narratives désactivé.', { silent: true });
+        } else {
+          const themes = await this.radar.compute();
+          const head = `🧭 <b>Radar de narratives</b> : ${themes.length ? `${themes.length} thème(s) en accélération` : 'aucun thème en accélération en ce moment'}`;
+          for (const html of splitBlocks([head, ...themes.map((t) => formatTheme(t))])) await this.telegram.sendMessage(html, { silent: true });
+        }
       } else if (name === '/help' || name === '/start') {
         this.stats.commands++;
         await this.telegram.sendMessage(HELP, { silent: true });

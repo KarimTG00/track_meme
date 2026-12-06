@@ -1,0 +1,37 @@
+// Radar de narratives en lecture seule : thèmes qui accélèrent maintenant, et thèmes repérés ces derniers jours.
+//   npm run narratives                -> calcul immédiat + historique des 3 derniers jours
+//   npm run narratives -- --days 7
+// N'envoie rien sur Telegram et n'écrit rien en base.
+process.loadEnvFile?.('.env');
+const { connectMongo, closeMongo } = await import('../src/db/mongo.js');
+const { NarrativeRadar, formatTheme } = await import('../src/narratives/radar.js');
+
+const arg = (name, def) => {
+  const i = process.argv.indexOf(`--${name}`);
+  return i > -1 ? process.argv[i + 1] : process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1] ?? def;
+};
+const days = Number(arg('days', 3));
+const plain = (html) => html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
+const db = await connectMongo();
+try {
+  const t0 = Date.now();
+  const themes = await new NarrativeRadar(db).compute();
+  console.log(`\n=== Radar de narratives : ${themes.length} thème(s) en accélération (calcul en ${((Date.now() - t0) / 1000).toFixed(1)} s) ===\n`);
+  for (const t of themes) console.log(plain(formatTheme(t)) + '\n');
+
+  const past = await db.collection('narratives')
+    .find({ lastSeenAt: { $gte: new Date(Date.now() - days * 86_400_000) } })
+    .sort({ firstSeenAt: -1 }).toArray();
+  console.log(`=== Thèmes repérés sur ${days} jour(s) : ${past.length} ===`);
+  for (const d of past) {
+    const peak = (d.history ?? []).reduce((m, h) => (h.n > (m?.n ?? -1) ? h : m), null);
+    console.log(
+      `${d._id.padEnd(28)} vu de ${d.firstSeenAt.toISOString().slice(5, 16)} à ${d.lastSeenAt.toISOString().slice(5, 16)} UTC` +
+      ` | pic ${peak?.n ?? '?'} tokens, ${peak?.creators ?? '?'} créateurs, ×${peak?.lift ?? '?'} (${peak?.window ?? '?'})` +
+      ` | ×2 atteints ${d.last?.money?.x2 ?? 0}${d.lastAlertAt ? ' | alerté' : ''}`,
+    );
+  }
+} finally {
+  await closeMongo();
+}

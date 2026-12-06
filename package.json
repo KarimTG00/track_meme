@@ -21,7 +21,8 @@
     "match:test": "node --no-deprecation scripts/match-test.js",
     "telegram:test": "node --no-deprecation scripts/telegram-test.js",
     "results": "node --no-deprecation scripts/results.js",
-    "study": "node --no-deprecation scripts/study.js"
+    "study": "node --no-deprecation scripts/study.js",
+    "narratives": "node --no-deprecation scripts/narratives.js"
   },
   "dependencies": {
     "groq-sdk": "^1.6.0",
