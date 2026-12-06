@@ -5,6 +5,7 @@
 import { log } from '../lib/logger.js';
 import { multiple } from '../tracking/tracker.js';
 import { formatTheme } from '../narratives/radar.js';
+import { formatWatches } from '../narratives/live.js';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -66,6 +67,8 @@ const HELP = [
   '/recap : matchs des dernières 24 h (alertés 🎯 ou non 👀), avec résultat et adresse du token',
   '/recap 6 : même chose sur les 6 dernières heures (1 à 168)',
   '/narratives : thèmes qui accélèrent dans les nouveaux tokens pump.fun (créateurs, argent qui suit, actus liées, adresses)',
+  '/suivis : suivis en temps réel en cours (nouveaux tokens d\'une narrative alertée)',
+  '/stop_N3 ou /stop N3 : arrêter le suivi N3 · /stop all : tout arrêter',
   '/help : cette aide',
 ].join('\n');
 
@@ -86,10 +89,11 @@ function splitBlocks(blocks) {
 }
 
 export class TelegramCommands {
-  constructor(db, telegram, { radar = null } = {}) {
+  constructor(db, telegram, { radar = null, live = null } = {}) {
     this.tracking = db.collection('tracking');
     this.candidates = db.collection('candidates');
     this.radar = radar;
+    this.live = live;
     this.telegram = telegram;
     this.stopped = false;
     this.offset = 0;
@@ -100,6 +104,8 @@ export class TelegramCommands {
     await this.telegram.setMyCommands([
       { command: 'recap', description: 'Matchs récents (alertés ou non) avec adresse' },
       { command: 'narratives', description: 'Thèmes qui accélèrent sur pump.fun' },
+      { command: 'suivis', description: 'Suivis en temps réel en cours' },
+      { command: 'stop', description: 'Arrêter un suivi : /stop N3 ou /stop all' },
       { command: 'help', description: 'Aide' },
     ]).catch((e) => log.warn(`Telegram : menu des commandes non enregistré (${e.message})`));
     this.#loop();
@@ -149,6 +155,20 @@ export class TelegramCommands {
           const themes = await this.radar.compute();
           const head = `🧭 <b>Radar de narratives</b> : ${themes.length ? `${themes.length} thème(s) en accélération` : 'aucun thème en accélération en ce moment'}`;
           for (const html of splitBlocks([head, ...themes.map((t) => formatTheme(t))])) await this.telegram.sendMessage(html, { silent: true });
+        }
+      } else if (name === '/suivis') {
+        this.stats.commands++;
+        await this.telegram.sendMessage(this.live ? formatWatches(this.live.active()) : 'Suivi en temps réel désactivé.', { silent: true });
+      } else if (name === '/stop' || name.startsWith('/stop_')) {
+        this.stats.commands++;
+        const id = (name.startsWith('/stop_') ? name.slice(6) : String(arg ?? '')).trim().toUpperCase();
+        if (!this.live) {
+          await this.telegram.sendMessage('Suivi en temps réel désactivé.', { silent: true });
+        } else if (!id) {
+          await this.telegram.sendMessage(`Préciser le suivi : /stop N3, ou /stop all.\n\n${formatWatches(this.live.active())}`, { silent: true });
+        } else {
+          const stopped = await this.live.stopWatch(id === 'ALL' ? 'all' : id);
+          await this.telegram.sendMessage(stopped.length ? `⏹️ Suivi arrêté : ${stopped.join(', ')}` : `Aucun suivi actif « ${id} ». /suivis pour la liste.`, { silent: true });
         }
       } else if (name === '/help' || name === '/start') {
         this.stats.commands++;

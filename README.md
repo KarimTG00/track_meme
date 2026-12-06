@@ -105,6 +105,7 @@ Options de `npm start` : `-- --no-ai` (sans IA), `-- --no-buzz` (sans comptage B
   - `/recap` : matchs des dernières 24 h, alertés 🎯 ou témoins 👀, avec score, sujet, résultat (multiple actuel et maximum) et adresse du token (un appui la copie) ;
   - `/recap 6` : même chose sur les 6 dernières heures (de 1 à 168) ;
   - `/narratives` : thèmes qui accélèrent dans les nouveaux tokens pump.fun ;
+  - `/suivis` : suivis en temps réel en cours ; `/stop_N3` (ou `/stop N3`) arrête le suivi N3, `/stop all` les arrête tous ;
   - `/help` : aide.
   Seul le chat `TELEGRAM_CHAT_ID` reçoit une réponse.
 
@@ -167,6 +168,7 @@ Options de `npm start` : `-- --no-ai` (sans IA), `-- --no-buzz` (sans comptage B
   - les 3 derniers tokens créés (avec leur âge, leur description 📝 et leur adresse), et le meilleur jusqu'ici 🏆 pour le contexte ;
   - les actus vraiment liées (choisies par l'IA). « Aucune actu » veut souvent dire que la narrative est née sur pump.fun ou sur X.
 - Alerte Telegram 🧭 seulement pour une narrative **née il y a moins de 2 h et qui accélère encore**, avec au moins 4 tokens, 3 créateurs et ×6 (une fois par thème toutes les 6 h, 3 par heure au plus). Raison : la plupart des tokens font leur sommet en moins de 15 min, une narrative de 6 h est en général déjà passée. `/narratives` montre aussi les narratives tardives, marquées 🍂.
+- **Suivi en temps réel** : chaque alerte 🧭 démarre un suivi avec un identifiant court (N1, N2...). Pendant 6 h, chaque nouveau token pump.fun de la narrative (au moins 2 de ses mots dans le nom, le ticker ou la description, attendue jusqu'à 20 s) est envoyé sur Telegram avec son âge, sa description, son adresse et un lien pump.fun. Au plus 30 tokens par heure et par suivi. Arrêt : `/stop_N3`, `/stop all`, ou automatiquement après 6 h. Réglages : section `live` de `config/narratives.json`.
 - **Suivi après signal** : chaque thème qui atteint ces seuils est enregistré (collection `narrative_signals`, 60 jours), jeune ou tardif, avec un instantané de son leader (meilleur token du thème). `npm run narratives:results` mesure ensuite deux stratégies, frais compris :
   - **A. leader** : acheter le leader au moment du signal (nouveau sommet ou non, multiple actuel) ;
   - **B. copies (low cap)** : acheter à leur création les nouveaux tokens du thème créés dans les 6 h après le signal (×2, ×5, ×10, et 1 $ par copie avec prise de profit à ×2, ×3, ×5, ×10).

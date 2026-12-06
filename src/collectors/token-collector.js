@@ -34,12 +34,14 @@ export function toTokenDoc(msg, receivedAt = new Date()) {
 }
 
 // Événement 'inserted' (doc) : nouveau token enregistré (utilisé par le matching, étape 4).
+// Événement 'described' ({ mint, description }) : métadonnées reçues (description null si absente ou en échec).
 export class TokenCollector extends EventEmitter {
   constructor(store) {
     super();
     this.store = store;
     this.stream = new PumpPortalStream();
     this.metadata = new MetadataFetcher(store);
+    this.metadata.onDone = (mint, description) => this.emit('described', { mint, description });
     this.stats = { received: 0, inserted: 0, duplicates: 0, errors: 0, gaps: 0 };
   }
 

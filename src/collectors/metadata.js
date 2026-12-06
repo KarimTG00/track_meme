@@ -78,10 +78,12 @@ export class MetadataFetcher {
         descWords: keywords(metadata.description),
       });
       this.stats.ok++;
+      this.onDone?.(token.mint, metadata.description ?? null);
     } catch (err) {
       if (attempt >= cfg.retryDelaysMs.length) {
         await this.store.updateToken(token.mint, { metadataStatus: 'failed', metadataError: String(err.message).slice(0, 200) });
         this.stats.failed++;
+        this.onDone?.(token.mint, null);
         return;
       }
       this.stats.retries++;

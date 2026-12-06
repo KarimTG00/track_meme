@@ -32,6 +32,7 @@ import { TelegramCommands } from './telegram/commands.js';
 import { OutcomeTracker } from './tracking/tracker.js';
 import { TokenStudy, studyConfig } from './study/token-study.js';
 import { NarrativeRadar, radarConfig } from './narratives/radar.js';
+import { NarrativeLive } from './narratives/live.js';
 
 const DRY = process.argv.includes('--dry-run');
 const ONLY = process.argv.find((a) => a.startsWith('--only='))?.split('=')[1];
@@ -51,6 +52,7 @@ if (DRY) {
   await OutcomeTracker.ensureIndexes(db);
   await TokenStudy.ensureIndexes(db);
   await NarrativeRadar.ensureIndexes(db);
+  await NarrativeLive.ensureIndexes(db);
 }
 
 const startedAt = Date.now();
@@ -65,6 +67,7 @@ let tracker;
 let commands;
 let study;
 let radar;
+let live;
 
 if (RUN_TOKENS) {
   tokens = new TokenCollector(DRY ? new DryRunStore() : new MongoTokenStore(db));
@@ -162,8 +165,16 @@ if (RUN_TOKENS && RUN_NEWS && !DRY && !process.argv.includes('--no-match')) {
     notifier = new AlertNotifier(db, telegram);
     matcher.onAlert = () => notifier.flush();
     await notifier.start();
-    if (radar) radar.telegram = telegram;
-    commands = new TelegramCommands(db, telegram, { radar });
+    if (radar) {
+      radar.telegram = telegram;
+      // Suivi en temps réel des narratives alertées : nouveaux tokens envoyés dès leur description reçue.
+      live = new NarrativeLive(db, telegram);
+      tokens.on('inserted', (doc) => live.onInserted(doc));
+      tokens.on('described', (e) => live.onDescribed(e));
+      await live.start();
+      radar.live = live;
+    }
+    commands = new TelegramCommands(db, telegram, { radar, live });
     await commands.start();
     log.info('Alertes et commandes Telegram actives (/recap, /narratives, /help)');
   }
@@ -191,7 +202,7 @@ if (RUN_TOKENS && RUN_NEWS && !DRY && !process.argv.includes('--no-match')) {
 }
 
 {
-  const parts = [tokens && 'tokens', news && 'actus', analyzer && 'IA', matcher && 'matching', notifier && 'Telegram', tracker && 'suivi des résultats', study && 'étude de tous les tokens', radar && 'radar de narratives'].filter(Boolean);
+  const parts = [tokens && 'tokens', news && 'actus', analyzer && 'IA', matcher && 'matching', notifier && 'Telegram', tracker && 'suivi des résultats', study && 'étude de tous les tokens', radar && 'radar de narratives', live && 'suivi en temps réel des narratives'].filter(Boolean);
   log.notice(`track_meme démarré : ${parts.join(', ')}.` + (log.verbose ? '' : ' Seuls les problèmes et les alertes s\'affichent (--verbose ou LOG_LEVEL=info pour tout voir).'));
 }
 
@@ -210,6 +221,7 @@ async function shutdown(signal) {
   commands?.stop();
   study?.stop();
   radar?.stop();
+  live?.stop();
   // Laisse quelques secondes aux écritures en cours.
   await new Promise((r) => setTimeout(r, 2000));
   if (!DRY) await closeMongo();

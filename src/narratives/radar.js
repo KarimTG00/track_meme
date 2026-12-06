@@ -171,6 +171,7 @@ export class NarrativeRadar {
     this.col = db.collection('narratives');
     this.signals = db.collection('narrative_signals');
     this.telegram = telegram;
+    this.live = null; // NarrativeLive : suivi en temps réel démarré à chaque alerte
     this.groqs = [groq].flat().filter(Boolean); // modèle principal puis secours
     this.explained = new Map(); // label -> { narrative, confidence, at }
     this.timer = null;
@@ -390,7 +391,8 @@ export class NarrativeRadar {
       let alerted = false;
       if (young && A.enabled && this.telegram && this.alertTimes.length < A.maxPerHour) {
         try {
-          await this.telegram.sendMessage(formatTheme(t, { alert: true }));
+          const watchId = this.live ? await this.live.watch(t, now) : null;
+          await this.telegram.sendMessage(formatTheme(t, { alert: true, watchId }));
           alerted = true;
           this.alertTimes.push(now);
           this.stats.alerts++;
@@ -415,7 +417,7 @@ const age = (min) => (min < 60 ? `${min} min` : min < 1440 ? `${(min / 60).toFix
 const minutesAgo = (d) => Math.max(0, Math.round((Date.now() - new Date(d).getTime()) / 60_000));
 const CONF = { high: '', medium: ' (lecture probable)', low: ' (hypothèse)' };
 
-export function formatTheme(t, { alert = false } = {}) {
+export function formatTheme(t, { alert = false, watchId = null } = {}) {
   const lines = [];
   // Titre : le sujet trouvé par l'IA dans les descriptions ; les mots repérés par le comptage entre parenthèses.
   const title = t.explain?.subject || t.label;
@@ -439,6 +441,7 @@ export function formatTheme(t, { alert = false } = {}) {
       `\n  <code>${esc(b.mint)}</code>`);
   }
   if (t.top) lines.push(`🏆 Meilleur jusqu'ici : <b>$${esc(t.top.symbol)}</b> ${esc(t.top.name).slice(0, 30)} · max ${fx(t.top.maxX)} · actuel ${fx(t.top.lastX)} · créé il y a ${age(minutesAgo(t.top.createdAt))}`);
+  if (watchId) lines.push(`📡 Suivi en temps réel <b>${watchId}</b> : chaque nouveau token de cette narrative arrive ici pendant ${C.live.maxHours} h · arrêter : /stop_${watchId}`);
   return lines.join('\n');
 }
 

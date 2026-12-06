@@ -49,5 +49,11 @@
   "aiFallbackModel": "openai/gpt-oss-20b",
   "_aiModel": "Modèle Groq du résumé de narrative (le grand reconnaît mieux les personnalités). Si son quota est épuisé, le modèle de secours prend le relais (quotas Groq séparés par modèle).",
   "retentionDays": 14,
-  "signalRetentionDays": 60
+  "signalRetentionDays": 60,
+  "live": {
+    "_comment": "Suivi en temps réel démarré à chaque alerte : chaque nouveau token de la narrative (au moins 2 de ses mots dans le nom, le ticker ou la description) est envoyé sur Telegram. Arrêt : /stop_N1, /stop all, ou après maxHours.",
+    "maxHours": 6,
+    "descWaitSec": 20,
+    "maxPerHour": 30
+  }
 }

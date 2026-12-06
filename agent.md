@@ -146,6 +146,12 @@ scripts/
 ## Journal des modifications
 
 ### 2026-12-06
+- **Suivi en temps réel des narratives alertées** (demande de l'utilisateur : repérer à la main les nouveaux tokens d'une narrative est trop difficile).
+  - `src/narratives/live.js` (`NarrativeLive`) : chaque alerte 🧭 démarre un suivi `N<n>` (collection `narrative_watches`, compteur `__seq`) ; une narrative déjà suivie garde son identifiant. Les suivis actifs sont rechargés au redémarrage.
+  - Le collecteur émet maintenant `described` ({ mint, description }) quand les métadonnées arrivent (ou échouent). Un nouveau token est évalué à ce moment, ou après `live.descWaitSec` (20 s) ; il fait partie de la narrative s'il contient au moins 2 de ses mots (nom, ticker, description).
+  - Message : identifiant, sujet, ticker, nom, âge en secondes, description, adresse, lien pump.fun, `/stop_N3`. Limite `live.maxPerHour` (30) par suivi ; arrêt automatique après `live.maxHours` (6 h) avec un message ⏹️.
+  - Commandes : `/suivis`, `/stop_N3`, `/stop N3`, `/stop all` (menu Telegram mis à jour).
+  - Test (faux client, collection de test supprimée) : 3 copies « Quantum Panic » envoyées sur 3, 6 tokens sans rapport ignorés (dont « woke up on the seabed ») ; commandes OK ; plus rien envoyé après arrêt.
 - **Radar plus rapide + suivi du leader et des copies** (demande de l'utilisateur).
   - Nouvelle fenêtre de 30 min (4 tokens, 3 créateurs, ×6) ; seuils d'alerte abaissés à 4 tokens et 3 créateurs (toujours : née il y a moins de 2 h et en accélération).
   - Signaux enregistrés dans `narrative_signals` (60 jours) : chaque thème aux seuils, une fois par thème toutes les 6 h (`lastSignalAt`), jeune ou tardif, alerté ou non, avec instantané du leader (maxX, lastX au signal).
