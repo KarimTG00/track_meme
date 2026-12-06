@@ -32,7 +32,7 @@ Repérer les actus chaudes, les faire analyser par une IA (score et tickers prob
 | 5 | Alertes Telegram | 🟡 code terminé et testé avec un faux client, **message de test réel à envoyer** (`npm run telegram:test -- --send`) |
 | 6 | Suivi des résultats | 🟡 actif sur Railway ; bilan avec `npm run results` |
 | 6 bis | Étude de tous les nouveaux tokens (×2 à ×1000, caractéristiques) | 🟡 actif sur Railway ; rapport `npm run study` après 24 h de données |
-| 6 ter | Radar de narratives (thèmes qui accélèrent sur pump.fun) | 🟡 poussé le 2026-12-06 (cefc71e) ; à calibrer (seuils dans `config/narratives.json`) |
+| 6 ter | Radar de narratives (thèmes qui accélèrent sur pump.fun) | 🟡 refonte 2026-12-06 : 🌱 en formation / ⏳ concentrée / 🔥 confirmée par une actu ; à observer (`npm run narratives:results`, seuils dans `config/narratives.json`) |
 | 7 | Test sans argent (2 à 4 semaines) | ⏳ à faire |
 | 8 | Hébergement, X et autres sources | 🟡 **hébergé sur Railway** depuis le 5 décembre (service `track_meme`, déployé depuis GitHub) ; X et autres sources plus tard |
 
@@ -56,6 +56,11 @@ Repérer les actus chaudes, les faire analyser par une IA (score et tickers prob
 - [ ] Chaque semaine : `npm run results -- --days 7`. Comparer alertes et témoins, et les témoins par tranche de score, verdict IA et sujet chaud ou non
 - [ ] Recalibrer `config/matching.json` (seuils d'alerte, barème) et `config/scoring.json` (seuil « chaud ») selon ce qui marche vraiment
 - [ ] Critère de réussite à fixer avec l'utilisateur (ex. médiane du maximum ≥ ×2 et moins de la moitié des alertes divisées par 2 à 1 h)
+
+### Radar de narratives : à surveiller
+- [ ] Vérifier la recherche web avec la consigne resserrée (l'actu doit porter sur la même chose précise, champ `link`) : non revérifiée le 2026-12-06, quota Groq épuisé par les tests
+- [ ] Quota Groq : explications + recherches web partagent les 200 000 tokens/jour par modèle ; baisser `newsCheck.maxSearchesPerDay` si des 429 reviennent
+- [ ] Après quelques jours : `npm run narratives:results` (groupes 🔥 confirmées / ⏳ concentrées sans actu) pour voir si l'actu améliore vraiment le résultat
 
 ### Plus tard
 - [ ] Étape 5 (optionnel) : résumé périodique automatique, autres commandes (`/status`, `/top`). `/recap` existe déjà
@@ -146,8 +151,16 @@ scripts/
 ## Journal des modifications
 
 ### 2026-12-06
+- **Concentration de l'attention + validation par une actu** (remarque de l'utilisateur : plusieurs narratives toutes les 15 min, c'est du bruit ; chaque narrative doit être expliquée par une actu).
+  - Trois niveaux : 🌱 en formation (visible dans `/narratives`, jamais alertée) ; ⏳ concentrée (section `confirm` : sur 60 min, ≥ 8 créateurs différents et ≥ 2 % de TOUS les nouveaux tokens pump.fun, pas en net déclin, née il y a moins de 3 h) ; 🔥 confirmée = concentrée ET une actu l'explique.
+  - Actu (section `newsCheck`) : d'abord nos sujets des 48 h jugés liés par l'IA ; sinon recherche web par l'IA (`GroqClient.searchJson`, outil `browser_search`, ~7 000 tokens en 120b, ~25 000 en 20b) : événement de moins de 14 jours portant sur la même chose précise (champ `link` obligatoire ; les actus générales crypto/pump.fun ne comptent pas). Cache 6 h dans `narrative_checks`, au plus 15 recherches par jour. Sans actu : ❌ non validée, pas d'alerte.
+  - Une narrative = un signal : identifiant `nid` repris si même sujet ou ≥ 30 % de tokens en commun (`mergeMintOverlap`) avec un signal des 24 h ; fusion aussi dans un même calcul. Une seule alerte par narrative, au plus 3 suivis actifs (`confirm.maxActive`) et 8 alertes par jour. Les concentrées non confirmées sont enregistrées (signal `confirmed: false`) pour comparer.
+  - Élan : « active » si au moins 2 tokens sur 30 min et au moins la moitié de la demi-heure d'avant (🔼 / ➡️ / 🔽) ; avec « en accélération » stricte, une narrative réelle (quantique) ne passait qu'un calcul.
+  - Calibration sans IA sur 10 h (234 à 607 nouveaux tokens par heure) : 8 narratives concentrées (Claude, bitcoin, quantique, Samsung...), environ une par heure, contre des dizaines de thèmes avant ; l'IA et l'actu en écartent encore.
+  - Test avec IA (12:42 UTC) : « Quantum Bro » concentrée ; la 1re recherche web l'avait validée avec une actu sans rapport (frais Block0 de pump.fun) → consigne resserrée (même chose précise + champ `link`). Test des signaux (faux client, collections de test supprimées) : doublon fusionné (1 signal), 1 alerte, rien de plus au calcul suivant, aucune alerte quand 3 suivis sont actifs.
+  - `npm run narratives:results` groupe maintenant par 🔥 confirmées / ⏳ concentrées sans actu (anciens signaux à part).
 - **Suivi en temps réel des narratives alertées** (demande de l'utilisateur : repérer à la main les nouveaux tokens d'une narrative est trop difficile).
-  - `src/narratives/live.js` (`NarrativeLive`) : chaque alerte 🧭 démarre un suivi `N<n>` (collection `narrative_watches`, compteur `__seq`) ; une narrative déjà suivie garde son identifiant. Les suivis actifs sont rechargés au redémarrage.
+  - `src/narratives/live.js` (`NarrativeLive`) : chaque alerte démarre un suivi `N<n>` (collection `narrative_watches`, compteur `__seq`) ; une narrative déjà suivie garde son identifiant. Les suivis actifs sont rechargés au redémarrage.
   - Le collecteur émet maintenant `described` ({ mint, description }) quand les métadonnées arrivent (ou échouent). Un nouveau token est évalué à ce moment, ou après `live.descWaitSec` (20 s) ; il fait partie de la narrative s'il contient au moins 2 de ses mots (nom, ticker, description).
   - Message : identifiant, sujet, ticker, nom, âge en secondes, description, adresse, lien pump.fun, `/stop_N3`. Limite `live.maxPerHour` (30) par suivi ; arrêt automatique après `live.maxHours` (6 h) avec un message ⏹️.
   - Commandes : `/suivis`, `/stop_N3`, `/stop N3`, `/stop all` (menu Telegram mis à jour).

@@ -1,0 +1,140 @@
+TRACK_MEME : RÉSUMÉ (6 décembre 2026)
+=====================================
+
+Le bot tourne sur Railway, déployé depuis GitHub : chaque push le met à jour.
+Il ALERTE seulement : il n'achète jamais rien.
+Ce n'est pas un conseil d'investissement.
+
+
+1. CE QUI EST EN PLACE
+----------------------
+
+Collecte
+- Tous les nouveaux tokens pump.fun, en temps réel (PumpPortal), avec leur
+  description, reçue environ 5 s après la création.
+- Les actualités gratuites : RSS, Reddit, Bluesky, etc.
+- Tout est enregistré dans MongoDB.
+
+Étude de tous les tokens (depuis le 6/12 vers 09 h 50 UTC)
+- Chaque token est suivi : part qui fait ×2, ×5, ×10, ×100, ×1000, nombre de
+  holders, vitesse de montée, chute avant le sommet.
+- Rapport : npm run study
+
+Radar de narratives (le cœur actuel du projet)
+- Toutes les 15 min, le bot repère les mots qui reviennent de plus en plus dans
+  les nouveaux tokens. Il compare la fréquence sur 30 min, 1 h et 6 h à celle
+  des 24 h d'avant.
+- Seuls les tokens avec une vraie description comptent. Les textes génériques
+  des outils de lancement (« Deployed using », « Issuer: the launch
+  workbench ») sont ignorés.
+- Il faut plusieurs créateurs différents : un seul créateur en série ne suffit
+  pas.
+- L'IA (Groq) lit les descriptions. Elle garde un thème seulement s'il parle
+  d'un sujet précis (personne, événement, produit, peur, mème), et non de la
+  simple hype. Elle résume la narrative en 1 ou 2 phrases et choisit les actus
+  vraiment liées.
+- Chaque narrative a un âge et un élan (🔼 accélère, ➡️ se maintient, 🔽 net
+  déclin, sur les 30 dernières minutes).
+- Une narrative, c'est là où l'attention se CONCENTRE. Trois niveaux :
+  🌱 en formation : repérée, visible dans /narratives, jamais alertée.
+  ⏳ concentrée : sur la dernière heure, au moins 8 créateurs différents et
+     2 % de TOUS les nouveaux tokens pump.fun, pas en net déclin, née il y a
+     moins de 3 h.
+  🔥 confirmée : concentrée ET expliquée par une actu. D'abord nos actus des
+     48 dernières heures ; sinon l'IA fait une recherche web. L'actu doit
+     porter sur la même chose précise et dater de moins de 14 jours. Sans actu,
+     la narrative n'est pas validée.
+- Alerte Telegram « 🔥 Narrative confirmée » seulement pour une narrative
+  confirmée, une seule fois par narrative, au plus 3 suivis en même temps.
+
+Suivi en temps réel
+- Chaque alerte démarre un suivi avec un identifiant (N1, N2...).
+- Pendant 6 h, chaque nouveau token de la narrative arrive sur Telegram avec son
+  âge, sa description, son adresse et un lien pump.fun.
+- Commandes : /suivis, /stop_N1 (ou /stop N1), /stop all
+
+Mesure des résultats
+- Chaque narrative concentrée est enregistrée, confirmée ou non, avec son
+  « leader » : le meilleur token de la narrative au moment du signal.
+- Rapport : npm run narratives:results (ajouter -- --history pour inclure les
+  narratives repérées avant)
+
+Commandes Telegram
+- /narratives : narratives confirmées, concentrées et en formation
+- /suivis, /stop : suivis en temps réel
+- /recap : matchs entre actus et tokens (à l'arrêt, voir ci-dessous)
+- /help
+
+Mis en pause
+- L'analyse IA des actus. Elle épuisait le quota Groq (200 000 tokens par jour).
+  Le matching entre actus et tokens n'envoie donc plus d'alerte.
+- Pour la relancer : "enabled": true dans la section ai de config/scoring.json.
+
+
+2. LA STRATÉGIE
+---------------
+
+Constat, d'après nos données :
+- 56 % des tokens qui font ×2 atteignent leur sommet en moins de 5 min, et 71 %
+  en moins de 15 min.
+- Une narrative qui a déjà 6 h est en général passée. Ses tokens tardifs font ×2
+  moins souvent que la moyenne (2 à 7 %, contre 9,2 % pour l'ensemble des
+  tokens).
+
+Idée retenue : stratégie « low cap » sur les narratives naissantes.
+- Repérer tôt une narrative confirmée (alerte 🔥).
+- Acheter à leur création les nouveaux tokens qui copient la narrative (suivi
+  en temps réel), pour entrer tout au début de la bonding curve.
+- Logique : on perd au plus sa mise sur les ratés, et quelques gros gagnants
+  doivent couvrir les pertes. Il faut donc laisser courir les gagnants.
+
+Autre stratégie mesurée en parallèle : acheter le leader au moment du signal.
+C'est un pari sur un second sommet : il faut que la narrative soit forte.
+
+Premiers chiffres (copies achetées à leur création, sur 2 jours, 47 thèmes,
+295 copies) :
+
+  Copies qui font ×2 .................. 8 %
+  Copies qui font ×5 .................. 4 %
+  Copies qui font ×10 ................. 2 %
+
+  1 $ par copie, frais compris :
+  sans vendre ......................... -3,9 %
+  vente à ×2 .......................... -2,4 %
+  vente à ×5 .......................... +7,1 %
+  vente à ×10 ......................... +5,6 %
+
+Ce qu'il faut en retenir :
+- Vendre trop tôt fait perdre de l'argent.
+- Le gain vient de 2 ou 3 très gros gagnants seulement (×58, ×48) : c'est très
+  fragile.
+- Ces thèmes ont été détectés avec l'ancienne règle, qui faisait plus de bruit.
+- L'entrée « à la création » est optimiste : des bots achètent dans les
+  premières secondes.
+
+Idée pour plus tard : prévoir une narrative 2 ou 3 jours avant qu'elle naisse.
+- L'actu chaude ne donne que quelques minutes d'avance.
+- Les vraies pistes sont le calendrier des événements prévus, et une attention
+  qui monte sur plusieurs jours (Wikipedia, Reddit, actus) alors qu'il y a
+  encore peu de tokens.
+- Première étape : mesurer le délai entre la première actu d'un sujet et sa
+  vague de tokens.
+
+
+3. CE QU'ON ATTEND MAINTENANT
+-----------------------------
+
+- Quelques jours de vrais signaux (le radar enregistre tout depuis le 6/12).
+- Puis npm run narratives:results pour répondre à la question clé :
+  est-ce que les copies d'une narrative CONFIRMÉE font mieux que la moyenne
+  (9,2 % de ×2) et que les concentrées sans actu ? Et à quel palier vendre ?
+- Vérifier que l'actu trouvée par la recherche web est vraiment la bonne.
+- Vérifier sur Telegram que les alertes 🔥 et le suivi en temps réel envoient
+  les bons tokens. Si besoin, ajuster les seuils dans config/narratives.json.
+- Quand les chiffres seront solides : passer au paper trading, sans argent
+  réel, avant toute mise.
+
+À faire de temps en temps (depuis le PC, lecture seule) :
+  npm run narratives:results
+  npm run narratives
+  npm run study

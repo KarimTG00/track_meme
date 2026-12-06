@@ -34,16 +34,29 @@
     "join", "official", "only", "twitter", "telegram", "website", "discord", "tiktok", "x", "mcap", "market", "cap", "supply", "rug", "safe", "send", "sending",
     "lfg", "gem", "wagmi", "ngmi", "bullish", "bull", "bear", "bags", "bag", "trade", "trading", "price", "million", "millions", "mils", "come", "coming", "time", "make"
   ],
+  "confirm": {
+    "_comment": "Narrative où l'attention se concentre (sinon 🌱 en formation, sans alerte) : sur les windowMin dernières minutes, au moins minCreators créateurs différents et minShare de TOUS les nouveaux tokens pump.fun, active (pas en net déclin), née il y a moins de maxAgeMin. Au plus maxActive suivis en temps réel en même temps.",
+    "windowMin": 60,
+    "minCreators": 8,
+    "minShare": 0.02,
+    "maxAgeMin": 180,
+    "maxActive": 3
+  },
+  "newsCheck": {
+    "_comment": "Une narrative concentrée n'est confirmée que si une actu l'explique : d'abord nos sujets des storiesHours dernières heures (titres jugés liés par l'IA), sinon recherche web par l'IA (événement de moins de maxEventAgeDays jours). Résultat en cache cacheHours ; au plus maxSearchesPerDay recherches web (7 000 à 25 000 tokens Groq chacune).",
+    "storiesHours": 48,
+    "webSearch": true,
+    "maxEventAgeDays": 14,
+    "cacheHours": 6,
+    "maxSearchesPerDay": 15
+  },
+  "mergeMintOverlap": 0.3,
+  "_mergeMintOverlap": "Deux détections sont la même narrative si elles ont le même sujet ou au moins cette part de tokens en commun.",
   "alert": {
-    "_comment": "Alerte Telegram quand un thème jeune et en accélération atteint ces valeurs, au plus une fois par thème toutes les cooldownHours, et au plus maxPerHour alertes.",
+    "_comment": "Alerte Telegram seulement pour une narrative confirmée (confirm + newsCheck), une seule fois par narrative, au plus maxPerDay par jour (UTC). cooldownHours : délai avant de réenregistrer une narrative concentrée non confirmée.",
     "enabled": true,
-    "minTokens": 4,
-    "minCreators": 3,
-    "minLift": 6,
-    "maxAgeMin": 120,
-    "_maxAgeMin": "Pas d'alerte pour une narrative née il y a plus longtemps, ni pour une narrative qui ralentit : la plupart des tokens font leur sommet en moins de 15 min.",
     "cooldownHours": 6,
-    "maxPerHour": 3
+    "maxPerDay": 8
   },
   "aiModel": "openai/gpt-oss-120b",
   "aiFallbackModel": "openai/gpt-oss-20b",

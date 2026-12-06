@@ -71,6 +71,30 @@ export class GroqClient {
     if (!content) throw new Error(`réponse vide (finish_reason ${res.choices?.[0]?.finish_reason})`);
     return { data: JSON.parse(content), usage, ms };
   }
+
+  // Recherche web (outil browser_search de Groq, modèles gpt-oss) : le modèle cherche puis répond.
+  // La réponse doit contenir un objet JSON ; renvoie { data, usage, ms }. Coûteux : 7 000 à 25 000 tokens par appel.
+  async searchJson({ prompt, maxTokens = 8000, estimatedTokens = 15000, minRequests = 5 }) {
+    await this.#waitForCapacity(estimatedTokens, minRequests);
+    const t0 = Date.now();
+    const { data: res, response } = await this.client.chat.completions
+      .create({
+        model: this.model,
+        reasoning_effort: 'medium',
+        max_completion_tokens: maxTokens,
+        tools: [{ type: 'browser_search' }],
+        tool_choice: 'required',
+        messages: [{ role: 'user', content: prompt }],
+      })
+      .withResponse();
+    this.#readHeaders(response.headers);
+    const usage = res.usage || {};
+    await this.usageStore?.record({ requests: 1, tokens: usage.total_tokens ?? 0 }).catch((e) => log.warn('usage', e.message));
+    const content = res.choices?.[0]?.message?.content ?? '';
+    const json = content.match(/\{[\s\S]*\}/)?.[0];
+    if (!json) throw new Error(`pas de JSON dans la réponse de recherche (finish_reason ${res.choices?.[0]?.finish_reason})`);
+    return { data: JSON.parse(json), usage, ms: Date.now() - t0 };
+  }
 }
 
 // Compteur d'usage par jour (UTC) dans MongoDB : collection ai_usage.

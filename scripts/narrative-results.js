@@ -87,8 +87,10 @@ try {
   const finalX = (d) => (d.status === 'never_traded' ? 1 : d.lastX ?? 1);
 
   const groups = [
-    ['jeunes en accélération (alertables)', (r) => r.sg.young === true],
-    ['tardifs ou qui ralentissent', (r) => r.sg.young === false],
+    ['🔥 confirmées (concentrées + actu, alertables)', (r) => r.sg.confirmed === true],
+    ['⏳ concentrées sans actu', (r) => r.sg.confirmed === false],
+    ['anciens signaux : jeunes en accélération', (r) => r.sg.confirmed == null && r.sg.young === true],
+    ['anciens signaux : tardifs ou qui ralentissent', (r) => r.sg.confirmed == null && r.sg.young === false],
     ...(withHistory ? [['historique (avant les signaux)', (r) => r.sg.source === 'historique']] : []),
   ];
   console.log(`\n=== Après un signal de narrative (${signals.length} signaux sur ${days} j, copies sur ${hours} h, frais ${feePct} % + ${txCost} $ par transaction) ===`);
@@ -123,7 +125,7 @@ try {
   console.log('\n--- Détail ---');
   for (const r of rows.slice(-30).reverse()) {
     const s = r.sg;
-    const tag = s.source === 'historique' ? '📜' : s.alerted ? '🧭' : s.young ? '🌱' : '🍂';
+    const tag = s.source === 'historique' ? '📜' : s.alerted ? '🔔' : s.confirmed ? '🔥' : s.confirmed === false ? '⏳' : s.young ? '🌱' : '🍂';
     const l = r.leader ? `leader $${s.leader.symbol} ${r.leader.newHigh ? `nouveau sommet ${fx(r.leader.bestAfter)}` : 'pas de nouveau sommet'}, maintenant ${fx(r.leader.nowRel)}` : 'leader -';
     const c = r.copies.length ? `${r.copies.length} copies, ×2 ${pct(r.copies.filter((d) => d.maxX >= 2).length, r.copies.length)}, meilleure ${fx(Math.max(...r.copies.map((d) => d.maxX)))}` : '0 copie';
     console.log(`${tag} ${s.at.toISOString().slice(5, 16)} ${(s.subject || s.label).slice(0, 34).padEnd(34)} ${s.ageMin != null ? `née ${s.ageMin} min` : ''} | ${l} | ${c}${r.watching ? ' (en cours)' : ''}`);

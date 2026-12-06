@@ -39,11 +39,11 @@ export class NarrativeLive {
   // Démarre le suivi d'un thème alerté. Renvoie l'identifiant (ex. « N3 »).
   async watch(theme, now = Date.now()) {
     // Même narrative déjà suivie : on garde le suivi existant.
-    const same = this.active().find((w) => w.label === theme.label);
+    const same = this.active().find((w) => (theme.nid && w.nid === theme.nid) || w.label === theme.label);
     if (same) return same._id;
     const { seq } = await this.col.findOneAndUpdate({ _id: '__seq' }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: 'after' });
     const w = {
-      _id: `N${seq}`, seq, label: theme.label, subject: theme.explain?.subject || theme.label, words: theme.words,
+      _id: `N${seq}`, seq, nid: theme.nid ?? null, label: theme.label, subject: theme.explain?.subject || theme.label, words: theme.words,
       need: Math.min(2, theme.words.length), startedAt: new Date(now), endsAt: new Date(now + L.maxHours * 3600_000),
       active: true, sent: 0, skipped: 0,
     };
@@ -134,7 +134,7 @@ export function formatLiveToken(w, doc, description, now = Date.now()) {
 }
 
 export function formatWatches(watches, now = Date.now()) {
-  if (!watches.length) return '📡 Aucun suivi en temps réel en cours. Un suivi démarre avec chaque alerte 🧭.';
+  if (!watches.length) return '📡 Aucun suivi en temps réel en cours. Un suivi démarre avec chaque alerte 🔥 (narrative confirmée).';
   return ['📡 <b>Suivis en temps réel</b>', ...watches.map((w) => {
     const left = Math.max(0, Math.round((w.endsAt.getTime() - now) / 60_000));
     return `• <b>${w._id}</b> ${esc(w.subject)} · ${w.sent} envoyé(s)${w.skipped ? `, ${w.skipped} non envoyé(s) (limite)` : ''} · reste ${left < 60 ? `${left} min` : `${(left / 60).toFixed(1)} h`} · /stop_${w._id}`;

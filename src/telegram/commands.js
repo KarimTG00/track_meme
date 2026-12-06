@@ -66,7 +66,7 @@ const HELP = [
   '🤖 <b>track_meme</b> : commandes',
   '/recap : matchs des dernières 24 h (alertés 🎯 ou non 👀), avec résultat et adresse du token',
   '/recap 6 : même chose sur les 6 dernières heures (1 à 168)',
-  '/narratives : thèmes qui accélèrent dans les nouveaux tokens pump.fun (créateurs, argent qui suit, actus liées, adresses)',
+  '/narratives : narratives 🔥 confirmées, ⏳ concentrées et 🌱 en formation sur pump.fun (part des nouveaux tokens, créateurs, actu liée, adresses)',
   '/suivis : suivis en temps réel en cours (nouveaux tokens d\'une narrative alertée)',
   '/stop_N3 ou /stop N3 : arrêter le suivi N3 · /stop all : tout arrêter',
   '/help : cette aide',
@@ -103,7 +103,7 @@ export class TelegramCommands {
   async start() {
     await this.telegram.setMyCommands([
       { command: 'recap', description: 'Matchs récents (alertés ou non) avec adresse' },
-      { command: 'narratives', description: 'Thèmes qui accélèrent sur pump.fun' },
+      { command: 'narratives', description: 'Narratives pump.fun : confirmées et en formation' },
       { command: 'suivis', description: 'Suivis en temps réel en cours' },
       { command: 'stop', description: 'Arrêter un suivi : /stop N3 ou /stop all' },
       { command: 'help', description: 'Aide' },
@@ -153,7 +153,7 @@ export class TelegramCommands {
           await this.telegram.sendMessage('Radar de narratives désactivé.', { silent: true });
         } else {
           const themes = await this.radar.compute();
-          const head = `🧭 <b>Radar de narratives</b> : ${themes.length ? `${themes.length} thème(s) en accélération` : 'aucun thème en accélération en ce moment'}`;
+          const head = `🧭 <b>Radar de narratives</b> : ${themes.length ? `${themes.filter((t) => t.confirmed).length} confirmée(s), ${themes.filter((t) => t.concentrated && !t.confirmed).length} concentrée(s), ${themes.filter((t) => !t.concentrated).length} en formation` : 'aucune narrative en ce moment'}`;
           for (const html of splitBlocks([head, ...themes.map((t) => formatTheme(t))])) await this.telegram.sendMessage(html, { silent: true });
         }
       } else if (name === '/suivis') {

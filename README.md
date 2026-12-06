@@ -43,7 +43,7 @@ npm run match:test    # matching de vrais sujets SANS rien enregistrer (-- --all
 npm run telegram:test # aperçu d'une alerte (-- --send pour l'envoyer sur Telegram)
 npm run results       # bilan des résultats des alertes et des témoins (-- --days 30 --list 30)
 npm run study         # étude de tous les nouveaux tokens : taux ×2 à ×1000, stratégies à 1 $, caractéristiques (-- --days 7 --fee 2.5 --txcost 0.01)
-npm run narratives    # radar de narratives en lecture seule : thèmes qui accélèrent maintenant et historique (-- --days 7)
+npm run narratives    # radar de narratives en lecture seule : narratives en formation, concentrées et confirmées et historique (-- --days 7)
 ```
 
 Options de `npm start` : `-- --no-ai` (sans IA), `-- --no-buzz` (sans comptage Bluesky en direct), `-- --no-match` (sans matching), `-- --no-telegram` (alertes enregistrées mais pas envoyées), `-- --verbose` (tous les logs).
@@ -104,7 +104,7 @@ Options de `npm start` : `-- --no-ai` (sans IA), `-- --no-buzz` (sans comptage B
 - **Commandes** à envoyer au bot :
   - `/recap` : matchs des dernières 24 h, alertés 🎯 ou témoins 👀, avec score, sujet, résultat (multiple actuel et maximum) et adresse du token (un appui la copie) ;
   - `/recap 6` : même chose sur les 6 dernières heures (de 1 à 168) ;
-  - `/narratives` : thèmes qui accélèrent dans les nouveaux tokens pump.fun ;
+  - `/narratives` : narratives 🔥 confirmées, ⏳ concentrées et 🌱 en formation dans les nouveaux tokens pump.fun ;
   - `/suivis` : suivis en temps réel en cours ; `/stop_N3` (ou `/stop N3`) arrête le suivi N3, `/stop all` les arrête tous ;
   - `/help` : aide.
   Seul le chat `TELEGRAM_CHAT_ID` reçoit une réponse.
@@ -161,15 +161,21 @@ Options de `npm start` : `-- --no-ai` (sans IA), `-- --no-buzz` (sans comptage B
 - Un thème compte seulement s'il vient de plusieurs créateurs différents. Un thème ne compte que les tokens qui contiennent son mot principal ; les mots qui désignent les mêmes tokens sont affichés entre parenthèses.
 - Les signatures d'outils de lancement plus longues (même texte sous des noms tous différents, ex. « Issuer: the launch workbench... ») sont aussi écartées.
 - **L'IA classe les descriptions de chaque thème** : sujet précis (« topic » : personne, événement, produit, peur, mème), hype générique, outil de lancement, ou mélange. Le thème n'est gardé que si c'est un sujet précis et que les descriptions sur ce sujet couvrent au moins la moitié de ses tokens. Le titre affiché est ce sujet. Sans réponse de l'IA, aucun thème n'est affiché ni alerté.
-- **Âge et élan** : 🌱 narrative jeune ou 🍂 tardive (âge depuis le premier token de la vague actuelle, une vague s'arrête après 2 h sans token), et nombre de tokens sur les 30 dernières minutes contre les 30 d'avant (🔼 / 🔽). Un token fait partie de la narrative s'il contient au moins 2 de ses mots.
+- **Âge et élan** : âge depuis le premier token de la vague actuelle (une vague s'arrête après 2 h sans token), et nombre de tokens sur les 30 dernières minutes contre les 30 d'avant (🔼 accélère, ➡️ se maintient, 🔽 net déclin). Un token fait partie de la narrative s'il contient au moins 2 de ses mots.
+- **Deux niveaux : l'attention doit se concentrer.** Plusieurs narratives toutes les 15 min, c'est du bruit.
+  - 🌱 **en formation** (affichée par `/narratives`, jamais alertée) : un thème repéré qui n'attire pas encore l'attention.
+  - ⏳ **concentrée** : sur la dernière heure, au moins **8 créateurs différents** et **2 % de TOUS les nouveaux tokens pump.fun**, pas en net déclin, née il y a moins de 3 h (section `confirm`).
+  - 🔥 **confirmée** : concentrée **ET expliquée par une actu**. D'abord nos sujets des 48 dernières heures (titres jugés liés par l'IA) ; sinon l'IA fait une **recherche web** (outil `browser_search` de Groq) : l'actu doit porter sur la même chose précise (même personne, projet, objet ou phrase, pas seulement le même domaine) et dater de moins de 14 jours. Sinon la narrative n'est pas validée (❌). Résultat en cache 6 h, au plus 15 recherches par jour (7 000 à 25 000 tokens Groq chacune) ; section `newsCheck`.
+  - **Une narrative = un seul signal** : deux détections avec le même sujet ou au moins 30 % de tokens en commun sont la même narrative (même identifiant). Au plus 3 suivis en temps réel actifs en même temps, 8 alertes par jour.
 - Pour chaque thème :
   - 🧠 un résumé IA de la narrative : à quoi elle fait référence et pourquoi maintenant, d'après les descriptions, les noms et les actus. « Lecture probable » si ce n'est pas écrit noir sur blanc. Un appel Groq groupé, seulement pour les nouveaux thèmes (cache de 2 h). Modèle `openai/gpt-oss-120b`, et `openai/gpt-oss-20b` en secours si son quota est épuisé (`aiModel` et `aiFallbackModel` dans `config/narratives.json`) ;
+  - 📊 sa part des nouveaux tokens et ses créateurs différents ;
   - l'argent suit-il (tokens échangés, ×2, ×5, achats sur 5 min) ;
   - les 3 derniers tokens créés (avec leur âge, leur description 📝 et leur adresse), et le meilleur jusqu'ici 🏆 pour le contexte ;
-  - les actus vraiment liées (choisies par l'IA). « Aucune actu » veut souvent dire que la narrative est née sur pump.fun ou sur X.
-- Alerte Telegram 🧭 seulement pour une narrative **née il y a moins de 2 h et qui accélère encore**, avec au moins 4 tokens, 3 créateurs et ×6 (une fois par thème toutes les 6 h, 3 par heure au plus). Raison : la plupart des tokens font leur sommet en moins de 15 min, une narrative de 6 h est en général déjà passée. `/narratives` montre aussi les narratives tardives, marquées 🍂.
-- **Suivi en temps réel** : chaque alerte 🧭 démarre un suivi avec un identifiant court (N1, N2...). Pendant 6 h, chaque nouveau token pump.fun de la narrative (au moins 2 de ses mots dans le nom, le ticker ou la description, attendue jusqu'à 20 s) est envoyé sur Telegram avec son âge, sa description, son adresse et un lien pump.fun. Au plus 30 tokens par heure et par suivi. Arrêt : `/stop_N3`, `/stop all`, ou automatiquement après 6 h. Réglages : section `live` de `config/narratives.json`.
-- **Suivi après signal** : chaque thème qui atteint ces seuils est enregistré (collection `narrative_signals`, 60 jours), jeune ou tardif, avec un instantané de son leader (meilleur token du thème). `npm run narratives:results` mesure ensuite deux stratégies, frais compris :
+  - la validation par l'actu (✅ nos sources, ✅ recherche web avec le lien, la date et la source, ❌ aucune actu).
+- Alerte Telegram « 🔥 Narrative confirmée » seulement pour une narrative confirmée, une seule fois par narrative.
+- **Suivi en temps réel** : chaque alerte 🔥 démarre un suivi avec un identifiant court (N1, N2...). Pendant 6 h, chaque nouveau token pump.fun de la narrative (au moins 2 de ses mots dans le nom, le ticker ou la description, attendue jusqu'à 20 s) est envoyé sur Telegram avec son âge, sa description, son adresse et un lien pump.fun. Au plus 30 tokens par heure et par suivi. Arrêt : `/stop_N3`, `/stop all`, ou automatiquement après 6 h. Réglages : section `live` de `config/narratives.json`.
+- **Suivi après signal** : chaque narrative concentrée est enregistrée (collection `narrative_signals`, 60 jours), confirmée ou non, avec un instantané de son leader (meilleur token du thème). `npm run narratives:results` mesure ensuite deux stratégies, frais compris :
   - **A. leader** : acheter le leader au moment du signal (nouveau sommet ou non, multiple actuel) ;
   - **B. copies (low cap)** : acheter à leur création les nouveaux tokens du thème créés dans les 6 h après le signal (×2, ×5, ×10, et 1 $ par copie avec prise de profit à ×2, ×3, ×5, ×10).
   Options : `-- --days 3 --hours 6 --fee 2.5 --txcost 0.01`, `-- --history` pour inclure les thèmes repérés avant l'enregistrement des signaux. Limite : l'entrée « à la création » est optimiste (les bots achètent dans les premières secondes).

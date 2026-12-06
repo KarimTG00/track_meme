@@ -8,9 +8,14 @@
 //   regroupement : les mots qui désignent les mêmes tokens (open + openai, kimchi + 1kimchi) forment un thème
 // Pour chaque thème : l'argent suit-il (étude des tokens : échangés, ×2, meilleur multiple) et quelle actu en parle.
 // Âge de la vague (depuis son premier token, sans trou de plus de waveGapMin) et élan (30 dernières min contre les 30 d'avant) :
-// sur pump.fun la plupart des tokens font leur sommet en moins de 15 min, donc seules les narratives jeunes qui accélèrent sont alertées.
+// sur pump.fun la plupart des tokens font leur sommet en moins de 15 min, donc seules les narratives jeunes et actives sont alertées.
 // Résumé IA de la narrative à partir des descriptions (un appel Groq groupé, en cache 2 h par thème) ; les thèmes flous sont écartés.
+// Deux niveaux (2026-12-06) : 🌱 « en formation » (détectée, visible dans /narratives, pas d'alerte) et
+// 🔥 « confirmée » : l'attention se concentre (beaucoup de créateurs, une vraie part des nouveaux tokens, pas en net déclin)
+// ET une actu l'explique (nos sources, sinon recherche web par l'IA). Seules les confirmées sont alertées et suivies.
+// Une narrative = un signal : les détections qui partagent beaucoup de tokens ou le même sujet sont fusionnées.
 import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { log } from '../lib/logger.js';
 
 export const radarConfig = JSON.parse(readFileSync(new URL('../../config/narratives.json', import.meta.url), 'utf8'));
@@ -170,6 +175,7 @@ export class NarrativeRadar {
     this.stories = db.collection('stories');
     this.col = db.collection('narratives');
     this.signals = db.collection('narrative_signals');
+    this.checks = db.collection('narrative_checks'); // vérifications d'actu (cache, et budget de recherches web)
     this.telegram = telegram;
     this.live = null; // NarrativeLive : suivi en temps réel démarré à chaque alerte
     this.groqs = [groq].flat().filter(Boolean); // modèle principal puis secours
@@ -189,6 +195,10 @@ export class NarrativeRadar {
       { key: { at: -1 } },
       { key: { expireAt: 1 }, expireAfterSeconds: 0 },
     ]);
+    await db.collection('narrative_checks').createIndexes([
+      { key: { at: -1 } },
+      { key: { expireAt: 1 }, expireAfterSeconds: 0 },
+    ]);
   }
 
   start() {
@@ -199,12 +209,17 @@ export class NarrativeRadar {
   stop() { clearInterval(this.timer); }
 
   // Calcule les thèmes actuels, enrichis (argent, actus). Ne modifie rien.
-  async compute(now = Date.now()) {
+  // ai: false -> sans appel IA (ni résumé, ni vérification d'actu) : sert à recalculer le passé pour calibrer les seuils.
+  async compute(now = Date.now(), { ai = true } = {}) {
     const maxWin = Math.max(...C.windows.map((w) => w.minutes));
     const since = new Date(now - maxWin * 60_000 - C.baselineHours * 3600_000);
+    const K = C.confirm;
+    const H = K.windowMin * 60_000;
+    // Tous les nouveaux tokens pump.fun de la fenêtre de concentration (avec ou sans description) : le dénominateur de la part.
+    const totalRecent = await this.tokens.countDocuments({ createdAt: { $gt: new Date(now - H), $lte: new Date(now) }, pool: 'pump' });
     const tokenWords = new Map(); // mots du nom et du ticker
     const tokens = await this.tokens
-      .find({ createdAt: { $gte: since }, pool: 'pump', 'metadata.description': { $nin: [null, ''] } },
+      .find({ createdAt: { $gte: since, $lte: new Date(now) }, pool: 'pump', 'metadata.description': { $nin: [null, ''] } },
         { projection: { mint: 1, symbol: 1, name: 1, creator: 1, createdAt: 1, words: 1, 'metadata.description': 1 } })
       .toArray()
       .then((docs) => { for (const d of docs) tokenWords.set(d.mint, d.words || []); return docs; })
@@ -248,9 +263,9 @@ export class NarrativeRadar {
     // L'argent suit-il ? (étude des tokens)
     const allMints = themes.flatMap((t) => t.tokens.map((x) => x.mint));
     const study = new Map((await this.study.find({ _id: { $in: allMints } }, { projection: { maxX: 1, lastX: 1, maxAtMin: 1, firstSeenAt: 1, 'snaps.m5.b': 1 } }).toArray()).map((d) => [d._id, d]));
-    // Quelle actu en parle ? (titres des sujets des dernières 24 h)
+    // Quelle actu en parle ? (titres de nos sujets des dernières newsCheck.storiesHours)
     const stories = await this.stories
-      .find({ lastSeenAt: { $gte: new Date(now - 24 * 3600_000) } }, { projection: { title: 1, 'scores.total': 1, sources: 1 } })
+      .find({ lastSeenAt: { $gte: new Date(now - C.newsCheck.storiesHours * 3600_000) } }, { projection: { title: 1, 'scores.total': 1, sources: 1 } })
       .toArray();
 
     for (const th of themes) {
@@ -269,6 +284,15 @@ export class NarrativeRadar {
       th.lastN = times.filter((x) => x > now - M).length;
       th.prevN = times.filter((x) => x > now - 2 * M && x <= now - M).length;
       th.accelerating = th.lastN >= C.minRecentTokens && th.lastN >= th.prevN;
+      // Toujours active : pas en net déclin (au moins la moitié des tokens de la demi-heure d'avant).
+      th.alive = th.lastN >= C.minRecentTokens && th.lastN * 2 >= th.prevN;
+      // Concentration de l'attention sur la dernière heure : part de TOUS les nouveaux tokens, créateurs différents.
+      const inWin = tokens.filter((t) => { const x = new Date(t.createdAt).getTime(); return x > now - H && inTheme(t); });
+      th.recentCount = inWin.length;
+      th.recentCreators = new Set(inWin.map((t) => t.creator ?? t.mint)).size;
+      th.totalRecent = totalRecent;
+      th.share = totalRecent ? th.recentCount / totalRecent : 0;
+      th.mints = tokens.filter(inTheme).map((t) => t.mint).slice(-300); // pour reconnaître la même narrative d'un calcul à l'autre
 
       const s = th.tokens.map((t) => study.get(t.mint)).filter(Boolean);
       th.money = {
@@ -305,14 +329,91 @@ export class NarrativeRadar {
       th.sample = [...byDesc.values()].sort((a, b) => b.count - a.count).slice(0, 8);
       delete th.tokens;
     }
-    await this.explain(themes, now);
-    // On ne garde que les narratives que l'IA a pu définir à partir des descriptions.
-    this.rejected = themes.filter((t) => !t.explain?.clear).map((t) => ({ label: t.label, why: t.explain ? `[${t.explain.kind}, sujet « ${t.explain.subject || 'aucun'} », ${t.explain.share} % des tokens, confiance ${t.explain.confidence}] ${t.explain.narrative}` : 'pas de résumé IA' }));
-    themes = themes.filter((t) => t.explain?.clear)
-      .sort((a, b) => Number(b.accelerating) - Number(a.accelerating) || a.ageMin - b.ageMin) // jeunes et en accélération d'abord
+    for (const t of themes) {
+      // L'attention se concentre-t-elle ? (seuils dans confirm)
+      t.concentrated = t.recentCreators >= K.minCreators && t.share >= K.minShare && t.alive && t.ageMin <= K.maxAgeMin && !t.ageCapped;
+    }
+    if (ai) {
+      await this.explain(themes, now);
+      // On ne garde que les narratives que l'IA a pu définir à partir des descriptions.
+      this.rejected = themes.filter((t) => !t.explain?.clear).map((t) => ({ label: t.label, why: t.explain ? `[${t.explain.kind}, sujet « ${t.explain.subject || 'aucun'} », ${t.explain.share} % des tokens, confiance ${t.explain.confidence}] ${t.explain.narrative}` : 'pas de résumé IA' }));
+      themes = themes.filter((t) => t.explain?.clear);
+    }
+    // Une narrative = un thème : deux thèmes qui partagent beaucoup de tokens ou le même sujet sont fusionnés (le plus concentré reste).
+    themes.sort((a, b) => b.share - a.share);
+    const kept = [];
+    for (const t of themes) if (!kept.some((k) => sameNarrative(k, t))) kept.push(t);
+    themes = kept;
+    // Vérification d'actu, seulement pour les narratives où l'attention se concentre.
+    if (ai) await this.validate(themes.filter((t) => t.concentrated), now);
+    for (const t of themes) t.confirmed = Boolean(t.concentrated && t.validation?.ok);
+    themes = themes
+      .sort((a, b) => Number(b.confirmed) - Number(a.confirmed) || Number(b.concentrated) - Number(a.concentrated) || b.share - a.share)
       .slice(0, C.maxThemes);
     for (const th of themes) delete th.sample;
     return themes;
+  }
+
+  // Une actu explique-t-elle la narrative ? 1) nos sources (titres jugés liés par l'IA dans explain) ;
+  // 2) sinon recherche web par l'IA. Résultat en cache (collection narrative_checks) et recherches limitées par jour.
+  async validate(themes, now = Date.now()) {
+    const N = C.newsCheck;
+    for (const t of themes) {
+      if (t.news?.length) {
+        t.validation = { ok: true, via: 'sources', event: t.news[0].title };
+        continue;
+      }
+      const key = `web:${(t.explain?.subject || t.label).toLowerCase()}`;
+      const cached = await this.checks.findOne({ _id: key, at: { $gte: new Date(now - N.cacheHours * 3600_000) } });
+      if (cached) {
+        t.validation = cached.result;
+        continue;
+      }
+      if (!N.webSearch || !this.groqs.length) {
+        t.validation = { ok: false, via: 'none', event: null };
+        continue;
+      }
+      const day = new Date(now).toISOString().slice(0, 10);
+      const used = await this.checks.countDocuments({ kind: 'web', day });
+      if (used >= N.maxSearchesPerDay) {
+        t.validation = { ok: false, via: 'budget', event: null };
+        continue;
+      }
+      t.validation = await this.#webSearch(t, now);
+      if (t.validation.via === 'web') {
+        await this.checks.updateOne({ _id: key }, {
+          $set: { kind: 'web', day, at: new Date(now), subject: t.explain?.subject ?? t.label, result: t.validation, expireAt: new Date(now + 30 * 86_400_000) },
+        }, { upsert: true });
+      }
+    }
+  }
+
+  async #webSearch(t, now) {
+    const prompt = [
+      `Pump.fun memecoins are being launched right now by ${t.recentCreators} different creators about: "${t.explain?.subject || t.label}".`,
+      t.explain?.narrative ? `Summary: ${t.explain.narrative}` : '',
+      'Sample token descriptions:',
+      ...(t.sample || []).slice(0, 4).map((x) => `- ${x.desc.slice(0, 200)}`),
+      `Today is ${new Date(now).toISOString().slice(0, 10)}. Search the web: is there a real recent news story or event (within the last ${C.newsCheck.maxEventAgeDays} days) that this narrative refers to, or that explains why people talk about it now?`,
+      'The event must be about the SAME specific thing (same person, project, product, object or phrase), not merely the same broad field. General crypto, Solana or pump.fun platform news (fees, updates, market moves) does NOT count unless the tokens are explicitly about it.',
+      'found=false if nothing recent explains it: an internet meme with no event behind it, generic hype, an old story, a loosely related topic, or you are not sure.',
+      'Answer only JSON: {"found": true|false, "link": "<the specific word or name shared by the tokens and the event, empty if none>", "event": "<1 sentence in French>", "date": "YYYY-MM-DD or empty", "source": "<URL or outlet>"}',
+    ].filter(Boolean).join('\n');
+    const errors = [];
+    for (const groq of this.groqs) {
+      if (groq.pausedUntil > now) continue;
+      try {
+        this.stats.webSearches = (this.stats.webSearches ?? 0) + 1;
+        const { data } = await groq.searchJson({ prompt });
+        const link = String(data.link ?? '').trim();
+        return { ok: data.found === true && link.length > 0, via: 'web', link: link.slice(0, 80) || null, event: String(data.event ?? '').slice(0, 300) || null, date: data.date || null, source: String(data.source ?? '').slice(0, 200) || null, model: groq.model };
+      } catch (err) {
+        errors.push(`${groq.model} : ${String(err.message).slice(0, 120)}`);
+        if (err.status === 429 || /\b429\b/.test(err.message)) groq.pausedUntil = now + 15 * 60_000;
+      }
+    }
+    log.warn(`Radar de narratives : recherche d'actu en échec (${errors.join(' | ')})`);
+    return { ok: false, via: 'error', event: null };
   }
 
   // Résumé IA de chaque thème (« de quoi parle cette narrative ? »). Un seul appel pour les thèmes pas encore expliqués.
@@ -378,38 +479,63 @@ export class NarrativeRadar {
       },
     })), { ordered: false });
 
-    // Signaux : chaque thème qui atteint les seuils est enregistré (au plus une fois par thème toutes les cooldownHours),
-    // jeune ou tardif, avec un instantané de son leader. npm run narratives:results mesure ensuite ce qui s'est passé.
-    // Seuls les signaux jeunes et en accélération sont envoyés sur Telegram.
+    // Signaux : chaque narrative où l'attention se concentre est enregistrée (validée par une actu ou non), avec un instantané
+    // de son leader ; npm run narratives:results mesure ensuite ce qui s'est passé. Une narrative = un signal (nid) :
+    // une détection qui partage beaucoup de tokens ou le même sujet qu'un signal des dernières 24 h reprend son nid.
+    // Seules les narratives confirmées (concentration + actu) sont alertées, et démarrent un suivi en temps réel.
     const A = C.alert;
-    this.alertTimes = this.alertTimes.filter((x) => now - x < 3600_000);
-    for (const t of themes) {
-      if (t.n < A.minTokens || t.creators < A.minCreators || t.lift < A.minLift) continue;
-      const prev = existing.get(t.label);
-      if (prev?.lastSignalAt && now - prev.lastSignalAt.getTime() < A.cooldownHours * 3600_000) continue;
-      const young = t.ageMin <= A.maxAgeMin && !t.ageCapped && t.accelerating;
+    const day = new Date(now).toISOString().slice(0, 10);
+    const recent = await this.signals.find({ at: { $gte: new Date(now - 24 * 3600_000) } }, { projection: { nid: 1, mints: 1, subject: 1, alerted: 1, at: 1 } }).sort({ at: -1 }).toArray();
+    const alertsToday = await this.signals.countDocuments({ alerted: true, day });
+    let sentNow = 0;
+    for (const t of themes.filter((x) => x.concentrated)) {
+      const same = recent.filter((s) => sameNarrative(s, t));
+      const nid = same[0]?.nid ?? randomUUID().slice(0, 8);
+      t.nid = nid;
+      const alreadyAlerted = same.some((s) => s.alerted);
+      const lastSignal = same[0]?.at?.getTime() ?? 0;
+      // Déjà alertée : rien de plus. Déjà enregistrée sans alerte : on n'enregistre à nouveau que si elle vient d'être confirmée.
+      if (alreadyAlerted) continue;
+      if (same.length && !t.confirmed && now - lastSignal < A.cooldownHours * 3600_000) continue;
+      const activeWatches = this.live ? this.live.active().length : 0;
       let alerted = false;
-      if (young && A.enabled && this.telegram && this.alertTimes.length < A.maxPerHour) {
+      if (t.confirmed && A.enabled && this.telegram && alertsToday + sentNow < A.maxPerDay && activeWatches < C.confirm.maxActive) {
         try {
           const watchId = this.live ? await this.live.watch(t, now) : null;
           await this.telegram.sendMessage(formatTheme(t, { alert: true, watchId }));
           alerted = true;
-          this.alertTimes.push(now);
+          sentNow++;
           this.stats.alerts++;
-          log.notice(`🧭 Narrative : « ${t.explain?.subject || t.label} » (${t.n} tokens, ${t.creators} créateurs, ×${t.lift}, née il y a ${t.ageMin} min)`);
+          log.notice(`🔥 Narrative confirmée : « ${t.explain?.subject || t.label} » (${Math.round(t.share * 100)} % des nouveaux tokens, ${t.recentCreators} créateurs, actu : ${t.validation?.via})`);
         } catch (err) {
           log.warn(`Radar de narratives, alerte « ${t.label} » : ${err.message}`);
         }
       }
-      await this.signals.insertOne({
-        label: t.label, subject: t.explain?.subject ?? null, words: t.words, at, young, alerted,
+      const doc = {
+        nid, label: t.label, subject: t.explain?.subject ?? null, words: t.words, mints: t.mints, at, day,
+        young: true, confirmed: t.confirmed, alerted, validation: t.validation ?? null,
+        share: t.share, recentCount: t.recentCount, recentCreators: t.recentCreators, totalRecent: t.totalRecent,
         window: t.window, n: t.n, creators: t.creators, lift: t.lift, ageMin: t.ageMin, ageCapped: t.ageCapped, lastN: t.lastN, prevN: t.prevN,
         leader: t.leader ? { mint: t.leader.mint, symbol: t.leader.symbol, name: t.leader.name, createdAt: t.leader.createdAt, maxX: t.leader.maxX, lastX: t.leader.lastX, maxAtMin: t.leader.maxAtMin } : null,
         expireAt: new Date(now + C.signalRetentionDays * 86_400_000),
-      });
+      };
+      await this.signals.insertOne(doc);
+      recent.unshift(doc);
       await this.col.updateOne({ _id: t.label }, { $set: { lastSignalAt: at, ...(alerted ? { lastAlertAt: at } : {}) } });
     }
   }
+}
+
+// Même narrative ? Même sujet (IA), ou une grande part de tokens en commun (thème calculé ou signal enregistré).
+function sameNarrative(a, b) {
+  const sa = String(a.explain?.subject ?? a.subject ?? '').toLowerCase().trim();
+  const sb = String(b.explain?.subject ?? b.subject ?? '').toLowerCase().trim();
+  if (sa && sa === sb) return true;
+  const A = new Set(a.mints || []);
+  const B = b.mints || [];
+  if (!A.size || !B.length) return false;
+  const inter = B.filter((m) => A.has(m)).length;
+  return inter / Math.min(A.size, B.length) >= C.mergeMintOverlap;
 }
 
 const fx = (x) => (x == null ? '?' : `×${x.toFixed(2)}`);
@@ -421,19 +547,31 @@ export function formatTheme(t, { alert = false, watchId = null } = {}) {
   const lines = [];
   // Titre : le sujet trouvé par l'IA dans les descriptions ; les mots repérés par le comptage entre parenthèses.
   const title = t.explain?.subject || t.label;
-  lines.push(`${alert ? '🧭 <b>Narrative qui monte</b> : ' : '🧭 '}<b>${esc(title)}</b> (mots : ${esc(t.words.slice(0, 5).join(', '))})`);
+  const level = t.confirmed ? '🔥' : t.concentrated ? '⏳' : '🌱';
+  lines.push(`${alert ? '🔥 <b>Narrative confirmée</b> : ' : `${level} `}<b>${esc(title)}</b> (mots : ${esc(t.words.slice(0, 5).join(', '))})`);
+  if (!alert) {
+    lines.push(t.confirmed ? '🔥 Confirmée : l\'attention se concentre et une actu l\'explique'
+      : t.concentrated ? '⏳ L\'attention se concentre, mais aucune actu ne la confirme : pas d\'alerte'
+        : '🌱 En formation : pas encore assez concentrée pour une alerte');
+  }
+  if (t.share != null) lines.push(`📊 ${(t.share * 100).toFixed(1)} % des nouveaux tokens sur ${C.confirm.windowMin} min (${t.recentCount}/${t.totalRecent}) · ${t.recentCreators} créateurs différents`);
   lines.push(`${t.n} tokens sur ${t.window} par ${t.creators} créateurs · ×${t.lift} par rapport aux 24 h d'avant (${t.base} tokens)` +
     (t.other ? ` · sur ${t.other.window} : ${t.other.n} tokens` : ''));
   if (t.ageMin != null) {
-    const young = t.ageMin <= C.alert.maxAgeMin && !t.ageCapped;
+    const young = t.ageMin <= C.confirm.maxAgeMin && !t.ageCapped;
     lines.push(`${young ? '🌱' : '🍂'} née il y a ${t.ageCapped ? 'plus de ' : ''}${age(t.ageMin)}${young ? '' : ' (tardive : les premiers tokens ont sans doute fait leur sommet)'}` +
-      ` · ${C.momentumMin} dernières min : ${t.lastN} token(s), avant : ${t.prevN} ${t.accelerating ? '🔼' : '🔽'}`);
+      ` · ${C.momentumMin} dernières min : ${t.lastN} token(s), avant : ${t.prevN} ${t.accelerating ? '🔼' : t.alive ? '➡️' : '🔽'}`);
   }
   if (t.explain) lines.push(`🧠 <i>${esc(t.explain.narrative)}</i>${CONF[t.explain.confidence] ?? ''}`);
   const m = t.money;
   if (m) lines.push(`💰 ${m.traded}/${m.studied} échangés · ${m.x2} ont fait ×2 · ${m.x5} ×5 · ${m.buys5m} achats sur leurs 5 premières min`);
-  if (t.news?.length) for (const n of t.news) lines.push(`📰 ${esc(n.title).slice(0, 100)}${n.score != null ? ` (${Math.round(n.score)}/100)` : ''}`);
-  else lines.push('📰 aucune actu trouvée dans nos sources : narrative née sur pump.fun ou sur X');
+  const v = t.validation;
+  if (t.news?.length) for (const n of t.news) lines.push(`${v?.via === 'sources' ? '✅' : '📰'} Actu (nos sources) : ${esc(n.title).slice(0, 100)}${n.score != null ? ` (${Math.round(n.score)}/100)` : ''}`);
+  else if (v?.via === 'web' && v.ok) lines.push(`✅ Actu trouvée par recherche web${v.link ? ` (lien : ${esc(v.link)})` : ''} : ${esc(v.event)}${v.date ? ` (${esc(v.date)})` : ''}${v.source ? ` · ${esc(v.source)}` : ''}`);
+  else if (v?.via === 'web') lines.push(`❌ Aucune actu récente ne l'explique (recherche web)${v.event ? ` : ${esc(v.event)}` : ''}`);
+  else if (v?.via === 'budget') lines.push('⏳ Actu non vérifiée : limite de recherches web du jour atteinte');
+  else if (v?.via === 'error') lines.push('⏳ Actu non vérifiée : recherche web en échec, nouvel essai au prochain calcul');
+  else lines.push('📰 aucune actu trouvée dans nos sources');
   if (t.recent?.length) lines.push('🆕 Derniers tokens :');
   for (const b of t.recent || []) {
     lines.push(`• <b>$${esc(b.symbol)}</b> ${esc(b.name).slice(0, 30)} · créé il y a ${age(minutesAgo(b.createdAt))} · max ${fx(b.maxX)} · actuel ${fx(b.lastX)}` +
@@ -446,7 +584,7 @@ export function formatTheme(t, { alert = false, watchId = null } = {}) {
 }
 
 export function formatRadar(themes, at) {
-  if (!themes.length) return `🧭 <b>Radar de narratives</b>\nAucun thème en accélération en ce moment${at ? ` (calcul de ${at.toISOString().slice(11, 16)} UTC)` : ''}.`;
-  const head = `🧭 <b>Radar de narratives</b> : ${themes.length} thème(s) en accélération${at ? ` (calcul de ${at.toISOString().slice(11, 16)} UTC)` : ''}`;
+  if (!themes.length) return `🧭 <b>Radar de narratives</b>\nAucune narrative en ce moment${at ? ` (calcul de ${at.toISOString().slice(11, 16)} UTC)` : ''}.`;
+  const head = `🧭 <b>Radar de narratives</b> : ${themes.filter((t) => t.confirmed).length} confirmée(s), ${themes.filter((t) => t.concentrated && !t.confirmed).length} concentrée(s), ${themes.filter((t) => !t.concentrated).length} en formation${at ? ` (calcul de ${at.toISOString().slice(11, 16)} UTC)` : ''}`;
   return [head, ...themes.map((t) => formatTheme(t))].join('\n\n');
 }
