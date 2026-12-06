@@ -90,7 +90,9 @@ if (RUN_TOKENS) {
 
   // Radar de narratives : thèmes qui accélèrent dans les noms des nouveaux tokens. Alertes branchées sur Telegram plus bas.
   if (!DRY && radarConfig.enabled && !process.argv.includes('--no-narratives')) {
-    radar = new NarrativeRadar(db);
+    // Résumé IA des narratives : modèle à part (config/narratives.json, aiModel), donc quota Groq séparé de l'analyse des actus.
+    const groq = process.env.GROQ_API_KEY && !process.argv.includes('--no-ai') ? new GroqClient({ model: radarConfig.aiModel }) : null;
+    radar = new NarrativeRadar(db, { groq });
     radar.start();
   }
 }

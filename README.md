@@ -155,6 +155,10 @@ Options de `npm start` : `-- --no-ai` (sans IA), `-- --no-buzz` (sans comptage B
 
 - Toutes les 15 min, le bot repère les mots (noms et tickers) qui reviennent de plus en plus dans les nouveaux tokens pump.fun : fréquence sur 1 h et sur 6 h comparée aux 24 h d'avant (« ×5 » = 5 fois plus fréquent).
 - Un thème compte seulement s'il vient de plusieurs créateurs différents. Les mots qui désignent les mêmes tokens sont regroupés.
-- Pour chaque thème : l'argent suit-il (tokens échangés, ×2, ×5, achats sur 5 min), les 3 meilleurs tokens avec leur adresse, et les actus liées trouvées dans nos sources. « Aucune actu » veut souvent dire que la narrative est née sur pump.fun ou sur X.
+- Pour chaque thème :
+  - 🧠 un résumé IA de la narrative : à quoi elle fait référence et pourquoi maintenant, d'après les noms, les descriptions et les actus. « Déduit des noms » ou « hypothèse » si ce n'est pas écrit clairement. Un appel Groq groupé, seulement pour les nouveaux thèmes (cache de 2 h) ;
+  - l'argent suit-il (tokens échangés, ×2, ×5, achats sur 5 min) ;
+  - les 3 meilleurs tokens avec leur description pump.fun 📝 et leur adresse ;
+  - les actus vraiment liées (choisies par l'IA). « Aucune actu » veut souvent dire que la narrative est née sur pump.fun ou sur X.
 - Alerte Telegram 🧭 quand un thème atteint 8 tokens, 6 créateurs et ×6 (une fois par thème toutes les 6 h, 3 par heure au plus). Commande `/narratives` à tout moment.
-- `npm run narratives` : même calcul en console, plus l'historique des thèmes repérés. Réglages : `config/narratives.json`. Option `-- --no-narratives`.
+- `npm run narratives` : même calcul en console, plus l'historique des thèmes repérés (`-- --no-ai` pour ne pas appeler Groq). Réglages : `config/narratives.json`. Option `-- --no-narratives`.

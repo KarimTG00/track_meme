@@ -32,7 +32,7 @@ Repérer les actus chaudes, les faire analyser par une IA (score et tickers prob
 | 5 | Alertes Telegram | 🟡 code terminé et testé avec un faux client, **message de test réel à envoyer** (`npm run telegram:test -- --send`) |
 | 6 | Suivi des résultats | 🟡 actif sur Railway ; bilan avec `npm run results` |
 | 6 bis | Étude de tous les nouveaux tokens (×2 à ×1000, caractéristiques) | 🟡 actif sur Railway ; rapport `npm run study` après 24 h de données |
-| 6 ter | Radar de narratives (thèmes qui accélèrent sur pump.fun) | 🟡 code terminé et testé avec un faux client, **à pousser** ; à calibrer (seuils dans `config/narratives.json`) |
+| 6 ter | Radar de narratives (thèmes qui accélèrent sur pump.fun) | 🟡 poussé le 2026-12-06 (cefc71e) ; à calibrer (seuils dans `config/narratives.json`) |
 | 7 | Test sans argent (2 à 4 semaines) | ⏳ à faire |
 | 8 | Hébergement, X et autres sources | 🟡 **hébergé sur Railway** depuis le 5 décembre (service `track_meme`, déployé depuis GitHub) ; X et autres sources plus tard |
 
@@ -146,6 +146,13 @@ scripts/
 ## Journal des modifications
 
 ### 2026-12-06
+- **Radar de narratives : description des tokens et résumé IA** (demande de l'utilisateur).
+  - Chaque token affiché dans une alerte 🧭 ou /narratives montre sa description pump.fun (📝, 140 caractères, liens retirés).
+  - 🧠 Résumé IA de la narrative (1 ou 2 phrases : à quoi elle fait référence, pourquoi maintenant), à partir des noms, descriptions et titres d'actus. Indice de confiance : « déduit des noms » ou « hypothèse » si ce n'est pas écrit noir sur blanc.
+  - Un seul appel Groq groupé par calcul, uniquement pour les nouveaux thèmes (cache de 2 h par thème) : environ 4 appels par heure au plus.
+  - Modèle à part, `openai/gpt-oss-20b` (`aiModel` dans `config/narratives.json`) : les quotas Groq sont par modèle, donc le résumé ne dépend pas du quota de l'analyse des actus (épuisé, voir ci-dessous). Testé sur les vraies données : 10 résumés corrects ; limite constatée, le petit modèle ne reconnaît pas toujours les personnalités (« toly » = Anatoly Yakovenko, cofondateur de Solana, non identifié).
+  - L'IA choisit aussi les actus vraiment liées (fini « open » rattaché à « GTA Open World ») ; sans IA, on garde les 2 premières trouvées par mot-clé.
+  - **Constat** : le quota Groq de **200 000 tokens par jour** est atteint (199 264 utilisés à 03 h 42 UTC). Le client ne surveille que les requêtes par jour et les tokens par minute ; depuis l'assouplissement des seuils, l'analyse consomme tout le quota quotidien. Quand il est épuisé, le résumé IA est simplement absent.
 - **Radar de narratives** (demande de l'utilisateur : repérer les narratives avant qu'elles se forment). Toutes les 15 min, le bot compare la fréquence de chaque mot des noms et tickers des nouveaux tokens pump.fun sur 1 h et 6 h à celle des 24 h d'avant.
   - Un thème doit venir de plusieurs **créateurs différents** (anti-spam d'un seul créateur) ; les mots qui désignent les mêmes tokens sont regroupés (ex. « open (openai) »).
   - Pour chaque thème : tokens échangés, nombre de ×2 et ×5 (depuis `token_study`), achats sur 5 min, 3 meilleurs tokens avec adresse, et actus liées des dernières 24 h (mots spécifiques seulement).

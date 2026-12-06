@@ -1,10 +1,12 @@
 // Radar de narratives en lecture seule : thèmes qui accélèrent maintenant, et thèmes repérés ces derniers jours.
 //   npm run narratives                -> calcul immédiat + historique des 3 derniers jours
 //   npm run narratives -- --days 7
+//   npm run narratives -- --no-ai     -> sans le résumé IA (sinon 1 requête Groq)
 // N'envoie rien sur Telegram et n'écrit rien en base.
 process.loadEnvFile?.('.env');
 const { connectMongo, closeMongo } = await import('../src/db/mongo.js');
-const { NarrativeRadar, formatTheme } = await import('../src/narratives/radar.js');
+const { NarrativeRadar, formatTheme, radarConfig } = await import('../src/narratives/radar.js');
+const { GroqClient } = await import('../src/ai/groq.js');
 
 const arg = (name, def) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -16,7 +18,8 @@ const plain = (html) => html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').repla
 const db = await connectMongo();
 try {
   const t0 = Date.now();
-  const themes = await new NarrativeRadar(db).compute();
+  const groq = process.env.GROQ_API_KEY && !process.argv.includes('--no-ai') ? new GroqClient({ model: radarConfig.aiModel }) : null;
+  const themes = await new NarrativeRadar(db, { groq }).compute();
   console.log(`\n=== Radar de narratives : ${themes.length} thème(s) en accélération (calcul en ${((Date.now() - t0) / 1000).toFixed(1)} s) ===\n`);
   for (const t of themes) console.log(plain(formatTheme(t)) + '\n');
 
