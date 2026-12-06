@@ -156,7 +156,7 @@ Options de `npm start` : `-- --no-ai` (sans IA), `-- --no-buzz` (sans comptage B
 ## Radar de narratives
 
 - **Seuls les tokens avec une vraie description comptent** (au moins 4 mots significatifs, liens retirés). Les signatures d'outils de lancement (« Deployed using », « memes from », « Launched on discord.gg/... ») et les tokens sans description sont ignorés.
-- Toutes les 15 min, le bot repère les mots de ces descriptions (et des noms et tickers) qui reviennent de plus en plus : fréquence sur 1 h et sur 6 h comparée aux 24 h d'avant (« ×5 » = 5 fois plus fréquent).
+- Toutes les 15 min, le bot repère les mots de ces descriptions (et des noms et tickers) qui reviennent de plus en plus : fréquence sur 30 min, 1 h et 6 h comparée aux 24 h d'avant (« ×5 » = 5 fois plus fréquent). Sur 30 min, 4 tokens de 3 créateurs suffisent.
 - Un thème compte seulement s'il vient de plusieurs créateurs différents. Un thème ne compte que les tokens qui contiennent son mot principal ; les mots qui désignent les mêmes tokens sont affichés entre parenthèses.
 - Les signatures d'outils de lancement plus longues (même texte sous des noms tous différents, ex. « Issuer: the launch workbench... ») sont aussi écartées.
 - **L'IA classe les descriptions de chaque thème** : sujet précis (« topic » : personne, événement, produit, peur, mème), hype générique, outil de lancement, ou mélange. Le thème n'est gardé que si c'est un sujet précis et que les descriptions sur ce sujet couvrent au moins la moitié de ses tokens. Le titre affiché est ce sujet. Sans réponse de l'IA, aucun thème n'est affiché ni alerté.
@@ -166,5 +166,9 @@ Options de `npm start` : `-- --no-ai` (sans IA), `-- --no-buzz` (sans comptage B
   - l'argent suit-il (tokens échangés, ×2, ×5, achats sur 5 min) ;
   - les 3 derniers tokens créés (avec leur âge, leur description 📝 et leur adresse), et le meilleur jusqu'ici 🏆 pour le contexte ;
   - les actus vraiment liées (choisies par l'IA). « Aucune actu » veut souvent dire que la narrative est née sur pump.fun ou sur X.
-- Alerte Telegram 🧭 seulement pour une narrative **née il y a moins de 2 h et qui accélère encore**, avec au moins 8 tokens, 6 créateurs et ×6 (une fois par thème toutes les 6 h, 3 par heure au plus). Raison : la plupart des tokens font leur sommet en moins de 15 min, une narrative de 6 h est en général déjà passée. `/narratives` montre aussi les narratives tardives, marquées 🍂.
+- Alerte Telegram 🧭 seulement pour une narrative **née il y a moins de 2 h et qui accélère encore**, avec au moins 4 tokens, 3 créateurs et ×6 (une fois par thème toutes les 6 h, 3 par heure au plus). Raison : la plupart des tokens font leur sommet en moins de 15 min, une narrative de 6 h est en général déjà passée. `/narratives` montre aussi les narratives tardives, marquées 🍂.
+- **Suivi après signal** : chaque thème qui atteint ces seuils est enregistré (collection `narrative_signals`, 60 jours), jeune ou tardif, avec un instantané de son leader (meilleur token du thème). `npm run narratives:results` mesure ensuite deux stratégies, frais compris :
+  - **A. leader** : acheter le leader au moment du signal (nouveau sommet ou non, multiple actuel) ;
+  - **B. copies (low cap)** : acheter à leur création les nouveaux tokens du thème créés dans les 6 h après le signal (×2, ×5, ×10, et 1 $ par copie avec prise de profit à ×2, ×3, ×5, ×10).
+  Options : `-- --days 3 --hours 6 --fee 2.5 --txcost 0.01`, `-- --history` pour inclure les thèmes repérés avant l'enregistrement des signaux. Limite : l'entrée « à la création » est optimiste (les bots achètent dans les premières secondes).
 - `npm run narratives` : même calcul en console, plus les thèmes écartés avec la raison et l'historique des thèmes repérés (`-- --no-ai` pour ne pas appeler Groq). Réglages : `config/narratives.json`. Option `-- --no-narratives`.

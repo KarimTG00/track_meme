@@ -146,6 +146,12 @@ scripts/
 ## Journal des modifications
 
 ### 2026-12-06
+- **Radar plus rapide + suivi du leader et des copies** (demande de l'utilisateur).
+  - Nouvelle fenêtre de 30 min (4 tokens, 3 créateurs, ×6) ; seuils d'alerte abaissés à 4 tokens et 3 créateurs (toujours : née il y a moins de 2 h et en accélération).
+  - Signaux enregistrés dans `narrative_signals` (60 jours) : chaque thème aux seuils, une fois par thème toutes les 6 h (`lastSignalAt`), jeune ou tardif, alerté ou non, avec instantané du leader (maxX, lastX au signal).
+  - `npm run narratives:results` (scripts/narrative-results.js, lecture seule) : stratégie A leader (nouveau sommet après le signal, multiple actuel ; prise de profit comptée seulement si le maximum après signal est connu, donc estimation prudente) et stratégie B copies low cap (tokens du thème créés dans les 6 h après le signal, achetés à la création, comme `npm run study`). Groupes : jeunes / tardifs / historique (`--history`).
+  - Premiers chiffres (historique, 47 thèmes repérés en 2 jours avec l'ancienne règle sur les noms, 295 copies, beaucoup encore en cours) : copies ×2 8 % (moyenne de tous les tokens 9,2 %), ×5 4 %, ×10 2 % ; 1 $ par copie : garder -3,9 %, vendre à ×5 +7,1 %, vendre à ×10 +5,6 %. Résultat porté par 2 ou 3 gros gagnants (×58, ×48) : très fragile, à revoir avec les vrais signaux.
+  - Test : faux client et collections de test (supprimées) ; signal tardif « quantum » enregistré avec son leader $QPANIC, non alerté, pas de doublon au second passage.
 - **Radar : seulement les narratives naissantes** (décision de l'utilisateur après observation : les tokens d'une narrative de plus de 6 h ont déjà dumpé).
   - Données : sur 308 tokens ×2+ suivis depuis 6 h, 56 % font leur sommet en moins de 5 min, 71 % en moins de 15 min ; 46 % seulement sont encore à plus de la moitié de leur sommet. Les tokens tardifs d'une narrative font ×2 moins souvent que la moyenne (9,2 %) : quantum 7 %, encryption 4 %, openai 2 % ; « chuchu » : 50 % entre 1 h et 6 h, 0 % après 6 h. Limite : étude lancée le 2026-12-06 vers 09 h 50 UTC.
   - Âge de la vague (`waveGapMin` 120) et élan (`momentumMin` 30, `minRecentTokens` 2). Alerte seulement si née il y a moins de `alert.maxAgeMin` (120 min) et en accélération. Affichage : 🌱 / 🍂, 3 derniers tokens avec leur âge, 🏆 meilleur jusqu'ici. Un token appartient au thème s'il contient au moins 2 de ses mots (sinon « woke up on the seabed » relançait la vague « quantum »).

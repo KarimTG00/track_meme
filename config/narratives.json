@@ -3,6 +3,7 @@
   "enabled": true,
   "intervalMin": 15,
   "windows": [
+    { "label": "30 min", "minutes": 30, "minTokens": 4, "minCreators": 3, "minLift": 6 },
     { "label": "1 h", "minutes": 60, "minTokens": 5, "minCreators": 4, "minLift": 6 },
     { "label": "6 h", "minutes": 360, "minTokens": 10, "minCreators": 6, "minLift": 4 }
   ],
@@ -36,8 +37,8 @@
   "alert": {
     "_comment": "Alerte Telegram quand un thème jeune et en accélération atteint ces valeurs, au plus une fois par thème toutes les cooldownHours, et au plus maxPerHour alertes.",
     "enabled": true,
-    "minTokens": 8,
-    "minCreators": 6,
+    "minTokens": 4,
+    "minCreators": 3,
     "minLift": 6,
     "maxAgeMin": 120,
     "_maxAgeMin": "Pas d'alerte pour une narrative née il y a plus longtemps, ni pour une narrative qui ralentit : la plupart des tokens font leur sommet en moins de 15 min.",
@@ -47,5 +48,6 @@
   "aiModel": "openai/gpt-oss-120b",
   "aiFallbackModel": "openai/gpt-oss-20b",
   "_aiModel": "Modèle Groq du résumé de narrative (le grand reconnaît mieux les personnalités). Si son quota est épuisé, le modèle de secours prend le relais (quotas Groq séparés par modèle).",
-  "retentionDays": 14
+  "retentionDays": 14,
+  "signalRetentionDays": 60
 }

@@ -35,7 +35,7 @@ function cleanDesc(d) {
 }
 
 // Mots significatifs d'une description (lettres seulement, 3 à 20 caractères).
-function descWords(desc) {
+export function descWords(desc) {
   const out = new Set();
   for (const w of String(desc ?? '').replace(/@\w+/g, ' ').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z]+/)) {
     if (w.length >= 3 && w.length <= 20 && !STOP.has(w) && !IGNORE.has(w)) out.add(w);
@@ -169,6 +169,7 @@ export class NarrativeRadar {
     this.study = db.collection('token_study');
     this.stories = db.collection('stories');
     this.col = db.collection('narratives');
+    this.signals = db.collection('narrative_signals');
     this.telegram = telegram;
     this.groqs = [groq].flat().filter(Boolean); // modèle principal puis secours
     this.explained = new Map(); // label -> { narrative, confidence, at }
@@ -181,6 +182,10 @@ export class NarrativeRadar {
   static async ensureIndexes(db) {
     await db.collection('narratives').createIndexes([
       { key: { lastSeenAt: -1 } },
+      { key: { expireAt: 1 }, expireAfterSeconds: 0 },
+    ]);
+    await db.collection('narrative_signals').createIndexes([
+      { key: { at: -1 } },
       { key: { expireAt: 1 }, expireAfterSeconds: 0 },
     ]);
   }
@@ -241,7 +246,7 @@ export class NarrativeRadar {
 
     // L'argent suit-il ? (étude des tokens)
     const allMints = themes.flatMap((t) => t.tokens.map((x) => x.mint));
-    const study = new Map((await this.study.find({ _id: { $in: allMints } }, { projection: { maxX: 1, lastX: 1, firstSeenAt: 1, 'snaps.m5.b': 1 } }).toArray()).map((d) => [d._id, d]));
+    const study = new Map((await this.study.find({ _id: { $in: allMints } }, { projection: { maxX: 1, lastX: 1, maxAtMin: 1, firstSeenAt: 1, 'snaps.m5.b': 1 } }).toArray()).map((d) => [d._id, d]));
     // Quelle actu en parle ? (titres des sujets des dernières 24 h)
     const stories = await this.stories
       .find({ lastSeenAt: { $gte: new Date(now - 24 * 3600_000) } }, { projection: { title: 1, 'scores.total': 1, sources: 1 } })
@@ -278,6 +283,8 @@ export class NarrativeRadar {
       th.recent = [...core].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 3).map(view);
       const top = core.map(view).sort((a, b) => (b.maxX ?? 0) - (a.maxX ?? 0))[0];
       th.top = top?.maxX >= 2 && !th.recent.some((r) => r.mint === top.mint) ? top : null;
+      // Leader : le token du thème au meilleur multiple jusqu'ici (instantané gardé avec chaque signal).
+      th.leader = top?.maxX != null ? { ...top, maxAtMin: study.get(top.mint)?.maxAtMin ?? null } : null;
       // Actus liées : seulement les mots spécifiques (« openai » plutôt que « open », contenu dans « openai »).
       const specific = th.words.filter((w) => w.length >= 4 && !th.words.some((o) => o !== w && o.includes(w)));
       const words = specific.length ? specific : th.words;
@@ -370,24 +377,35 @@ export class NarrativeRadar {
       },
     })), { ordered: false });
 
-    if (!this.telegram || !C.alert.enabled) return;
+    // Signaux : chaque thème qui atteint les seuils est enregistré (au plus une fois par thème toutes les cooldownHours),
+    // jeune ou tardif, avec un instantané de son leader. npm run narratives:results mesure ensuite ce qui s'est passé.
+    // Seuls les signaux jeunes et en accélération sont envoyés sur Telegram.
     const A = C.alert;
     this.alertTimes = this.alertTimes.filter((x) => now - x < 3600_000);
     for (const t of themes) {
-      if (this.alertTimes.length >= A.maxPerHour) break;
       if (t.n < A.minTokens || t.creators < A.minCreators || t.lift < A.minLift) continue;
-      if (t.ageMin > A.maxAgeMin || t.ageCapped || !t.accelerating) continue; // trop vieille ou qui ralentit : les tokens ont déjà fait leur sommet
       const prev = existing.get(t.label);
-      if (prev?.lastAlertAt && now - prev.lastAlertAt.getTime() < A.cooldownHours * 3600_000) continue;
-      try {
-        await this.telegram.sendMessage(formatTheme(t, { alert: true }));
-        await this.col.updateOne({ _id: t.label }, { $set: { lastAlertAt: at } });
-        this.alertTimes.push(now);
-        this.stats.alerts++;
-        log.notice(`🧭 Narrative : « ${t.label} » (${t.n} tokens, ${t.creators} créateurs, ×${t.lift}, née il y a ${t.ageMin} min)`);
-      } catch (err) {
-        log.warn(`Radar de narratives, alerte « ${t.label} » : ${err.message}`);
+      if (prev?.lastSignalAt && now - prev.lastSignalAt.getTime() < A.cooldownHours * 3600_000) continue;
+      const young = t.ageMin <= A.maxAgeMin && !t.ageCapped && t.accelerating;
+      let alerted = false;
+      if (young && A.enabled && this.telegram && this.alertTimes.length < A.maxPerHour) {
+        try {
+          await this.telegram.sendMessage(formatTheme(t, { alert: true }));
+          alerted = true;
+          this.alertTimes.push(now);
+          this.stats.alerts++;
+          log.notice(`🧭 Narrative : « ${t.explain?.subject || t.label} » (${t.n} tokens, ${t.creators} créateurs, ×${t.lift}, née il y a ${t.ageMin} min)`);
+        } catch (err) {
+          log.warn(`Radar de narratives, alerte « ${t.label} » : ${err.message}`);
+        }
       }
+      await this.signals.insertOne({
+        label: t.label, subject: t.explain?.subject ?? null, words: t.words, at, young, alerted,
+        window: t.window, n: t.n, creators: t.creators, lift: t.lift, ageMin: t.ageMin, ageCapped: t.ageCapped, lastN: t.lastN, prevN: t.prevN,
+        leader: t.leader ? { mint: t.leader.mint, symbol: t.leader.symbol, name: t.leader.name, createdAt: t.leader.createdAt, maxX: t.leader.maxX, lastX: t.leader.lastX, maxAtMin: t.leader.maxAtMin } : null,
+        expireAt: new Date(now + C.signalRetentionDays * 86_400_000),
+      });
+      await this.col.updateOne({ _id: t.label }, { $set: { lastSignalAt: at, ...(alerted ? { lastAlertAt: at } : {}) } });
     }
   }
 }
