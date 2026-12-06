@@ -72,6 +72,8 @@ Options de `npm start` : `-- --no-ai` (sans IA), `-- --no-buzz` (sans comptage B
 
 ## Étape 3 : analyse IA (Groq)
 
+> **En pause depuis le 2026-12-06** (`"enabled": false` dans la section `ai` de `config/scoring.json`) : le projet se concentre sur le radar de narratives. Sans cette analyse, le matching ne produit plus d'alerte. Remettre `true` et redéployer pour la relancer.
+
 - Toutes les 20 s, les sujets en attente qui ont **viralité ≥ 2** et **moins de 6 h** sont envoyés à Groq, par **lots de 6**.
 - L'IA renvoie, en JSON : **mème /30**, **symbole /15**, **figure connue /10**, `sensible` (décès, violence…), **tickers**, **noms**, **mots-clés** et un résumé en français.
 - **Score final /100** = fraîcheur /20 + viralité /25 + mème /30 + symbole /15 + figure /10. Un sujet est **chaud** à partir de 60, sauf s'il est sensible.
@@ -156,7 +158,7 @@ Options de `npm start` : `-- --no-ai` (sans IA), `-- --no-buzz` (sans comptage B
 - Toutes les 15 min, le bot repère les mots (noms et tickers) qui reviennent de plus en plus dans les nouveaux tokens pump.fun : fréquence sur 1 h et sur 6 h comparée aux 24 h d'avant (« ×5 » = 5 fois plus fréquent).
 - Un thème compte seulement s'il vient de plusieurs créateurs différents. Les mots qui désignent les mêmes tokens sont regroupés.
 - Pour chaque thème :
-  - 🧠 un résumé IA de la narrative : à quoi elle fait référence et pourquoi maintenant, d'après les noms, les descriptions et les actus. « Déduit des noms » ou « hypothèse » si ce n'est pas écrit clairement. Un appel Groq groupé, seulement pour les nouveaux thèmes (cache de 2 h) ;
+  - 🧠 un résumé IA de la narrative : à quoi elle fait référence et pourquoi maintenant, d'après les noms, les descriptions et les actus. « Déduit des noms » ou « hypothèse » si ce n'est pas écrit clairement. Un appel Groq groupé, seulement pour les nouveaux thèmes (cache de 2 h). Modèle `openai/gpt-oss-120b`, et `openai/gpt-oss-20b` en secours si son quota est épuisé (`aiModel` et `aiFallbackModel` dans `config/narratives.json`) ;
   - l'argent suit-il (tokens échangés, ×2, ×5, achats sur 5 min) ;
   - les 3 meilleurs tokens avec leur description pump.fun 📝 et leur adresse ;
   - les actus vraiment liées (choisies par l'IA). « Aucune actu » veut souvent dire que la narrative est née sur pump.fun ou sur X.

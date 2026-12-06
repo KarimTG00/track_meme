@@ -27,8 +27,8 @@ Repérer les actus chaudes, les faire analyser par une IA (score et tickers prob
 | 0 | Préparation et test des sources | ✅ terminé |
 | 1 | Collecte des tokens pump.fun | 🟡 code terminé, **collecte de 24 h à faire** |
 | 2 | Collecte des actus et dédoublonnage | 🟡 code terminé et testé, **à observer sur 24 h** |
-| 3 | Analyse IA (Groq) | 🟡 code terminé et testé, **à observer sur 24 h et à calibrer** |
-| 4 | Matching et sélection | 🟡 code terminé et testé, **à observer en conditions réelles** (aucun sujet chaud cette nuit) |
+| 3 | Analyse IA (Groq) | ⏸️ **en pause depuis le 2026-12-06** (`ai.enabled: false` dans `config/scoring.json`) : on se concentre sur le radar de narratives |
+| 4 | Matching et sélection | ⏸️ tourne mais sans alerte tant que l'analyse IA est en pause (pas de sujet chaud) |
 | 5 | Alertes Telegram | 🟡 code terminé et testé avec un faux client, **message de test réel à envoyer** (`npm run telegram:test -- --send`) |
 | 6 | Suivi des résultats | 🟡 actif sur Railway ; bilan avec `npm run results` |
 | 6 bis | Étude de tous les nouveaux tokens (×2 à ×1000, caractéristiques) | 🟡 actif sur Railway ; rapport `npm run study` après 24 h de données |
@@ -146,11 +146,13 @@ scripts/
 ## Journal des modifications
 
 ### 2026-12-06
+- **Analyse IA des actus en pause** (décision de l'utilisateur : se concentrer sur le radar de narratives). Réglage `ai.enabled: false` dans `config/scoring.json` (remettre `true` pour la relancer). La collecte des actus continue : le radar s'en sert pour les actus liées. Sans analyse, pas de sujet chaud, donc pas d'alerte de matching ni de témoin.
+- **Radar : grand modèle d'abord, petit en secours.** `aiModel` = `openai/gpt-oss-120b` (reconnaît mieux les personnalités), `aiFallbackModel` = `openai/gpt-oss-20b`. Après un refus de quota (429), le grand modèle est sauté pendant 15 min. Test : 8 thèmes, 8 résumés.
 - **Radar de narratives : description des tokens et résumé IA** (demande de l'utilisateur).
   - Chaque token affiché dans une alerte 🧭 ou /narratives montre sa description pump.fun (📝, 140 caractères, liens retirés).
   - 🧠 Résumé IA de la narrative (1 ou 2 phrases : à quoi elle fait référence, pourquoi maintenant), à partir des noms, descriptions et titres d'actus. Indice de confiance : « déduit des noms » ou « hypothèse » si ce n'est pas écrit noir sur blanc.
   - Un seul appel Groq groupé par calcul, uniquement pour les nouveaux thèmes (cache de 2 h par thème) : environ 4 appels par heure au plus.
-  - Modèle à part, `openai/gpt-oss-20b` (`aiModel` dans `config/narratives.json`) : les quotas Groq sont par modèle, donc le résumé ne dépend pas du quota de l'analyse des actus (épuisé, voir ci-dessous). Testé sur les vraies données : 10 résumés corrects ; limite constatée, le petit modèle ne reconnaît pas toujours les personnalités (« toly » = Anatoly Yakovenko, cofondateur de Solana, non identifié).
+  - (remplacé plus haut : grand modèle puis secours) Modèle à part, `openai/gpt-oss-20b` (`aiModel` dans `config/narratives.json`) : les quotas Groq sont par modèle, donc le résumé ne dépend pas du quota de l'analyse des actus (épuisé, voir ci-dessous). Testé sur les vraies données : 10 résumés corrects ; limite constatée, le petit modèle ne reconnaît pas toujours les personnalités (« toly » = Anatoly Yakovenko, cofondateur de Solana, non identifié).
   - L'IA choisit aussi les actus vraiment liées (fini « open » rattaché à « GTA Open World ») ; sans IA, on garde les 2 premières trouvées par mot-clé.
   - **Constat** : le quota Groq de **200 000 tokens par jour** est atteint (199 264 utilisés à 03 h 42 UTC). Le client ne surveille que les requêtes par jour et les tokens par minute ; depuis l'assouplissement des seuils, l'analyse consomme tout le quota quotidien. Quand il est épuisé, le résumé IA est simplement absent.
 - **Radar de narratives** (demande de l'utilisateur : repérer les narratives avant qu'elles se forment). Toutes les 15 min, le bot compare la fréquence de chaque mot des noms et tickers des nouveaux tokens pump.fun sur 1 h et 6 h à celle des 24 h d'avant.

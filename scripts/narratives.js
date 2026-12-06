@@ -18,7 +18,7 @@ const plain = (html) => html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').repla
 const db = await connectMongo();
 try {
   const t0 = Date.now();
-  const groq = process.env.GROQ_API_KEY && !process.argv.includes('--no-ai') ? new GroqClient({ model: radarConfig.aiModel }) : null;
+  const groq = process.env.GROQ_API_KEY && !process.argv.includes('--no-ai') ? [radarConfig.aiModel, radarConfig.aiFallbackModel].filter(Boolean).map((model) => new GroqClient({ model })) : [];
   const themes = await new NarrativeRadar(db, { groq }).compute();
   console.log(`\n=== Radar de narratives : ${themes.length} thème(s) en accélération (calcul en ${((Date.now() - t0) / 1000).toFixed(1)} s) ===\n`);
   for (const t of themes) console.log(plain(formatTheme(t)) + '\n');

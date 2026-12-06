@@ -122,7 +122,7 @@ export class NarrativeRadar {
     this.stories = db.collection('stories');
     this.col = db.collection('narratives');
     this.telegram = telegram;
-    this.groq = groq;
+    this.groqs = [groq].flat().filter(Boolean); // modèle principal puis secours
     this.explained = new Map(); // label -> { narrative, confidence, at }
     this.timer = null;
     this.last = { at: null, themes: [] };
@@ -217,15 +217,18 @@ export class NarrativeRadar {
   async explain(themes, now = Date.now()) {
     for (const [k, v] of this.explained) if (now - v.at > EXPLAIN_TTL) this.explained.delete(k);
     const todo = themes.filter((t) => !this.explained.has(t.label));
-    if (this.groq && todo.length) {
+    if (this.groqs.length && todo.length) {
       const user = todo.map((t, i) => [
         `Theme ${i}: "${t.label}"${t.words.length > 1 ? ` (also: ${t.words.filter((w) => w !== t.label).join(', ')})` : ''}, ${t.n} tokens in ${t.window} by ${t.creators} creators`,
         ...t.sample.map((x) => `- $${x.symbol} "${x.name}"${x.desc ? ` : ${x.desc.slice(0, 200)}` : ''}`),
         ...(t.news?.length ? t.news.map((n, j) => `- headline ${j}: ${n.title}`) : ['- no headline found']),
       ].join('\n')).join('\n\n');
+      const errors = [];
+      for (const groq of this.groqs) {
+      if (groq.pausedUntil > now) continue; // quota épuisé récemment : on passe au modèle suivant
       try {
         this.stats.aiRequests++;
-        const { data } = await this.groq.jsonCompletion({ system: EXPLAIN_SYSTEM, user, schema: EXPLAIN_SCHEMA, schemaName: 'narratives', maxTokens: 2500, estimatedTokens: 2500 });
+        const { data } = await groq.jsonCompletion({ system: EXPLAIN_SYSTEM, user, schema: EXPLAIN_SCHEMA, schemaName: 'narratives', maxTokens: 2500, estimatedTokens: 2500 });
         for (const r of data.themes) {
           const t = todo[r.id];
           if (t && r.narrative) {
@@ -233,9 +236,14 @@ export class NarrativeRadar {
             this.explained.set(t.label, { narrative: r.narrative.trim().slice(0, 300), confidence: r.confidence, related, at: now });
           }
         }
+        errors.length = 0;
+        break;
       } catch (err) {
-        log.warn(`Radar de narratives : résumé IA en échec (${err.message})`);
+        errors.push(`${groq.model} : ${String(err.message).slice(0, 120)}`);
+        if (err.status === 429 || /\b429\b/.test(err.message)) groq.pausedUntil = now + 15 * 60_000;
       }
+      }
+      if (errors.length) log.warn(`Radar de narratives : résumé IA en échec (${errors.join(' | ')})`);
     }
     for (const t of themes) {
       const e = this.explained.get(t.label);

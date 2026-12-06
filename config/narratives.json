@@ -24,7 +24,8 @@
     "cooldownHours": 6,
     "maxPerHour": 3
   },
-  "aiModel": "openai/gpt-oss-20b",
-  "_aiModel": "Modèle Groq du résumé de narrative. Les quotas Groq sont par modèle : un modèle différent de l'analyse des actus garde son propre quota quotidien.",
+  "aiModel": "openai/gpt-oss-120b",
+  "aiFallbackModel": "openai/gpt-oss-20b",
+  "_aiModel": "Modèle Groq du résumé de narrative (le grand reconnaît mieux les personnalités). Si son quota est épuisé, le modèle de secours prend le relais (quotas Groq séparés par modèle).",
   "retentionDays": 14
 }

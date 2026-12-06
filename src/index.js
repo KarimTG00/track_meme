@@ -19,6 +19,7 @@ import { TokenCollector } from './collectors/token-collector.js';
 import { NewsCollector } from './news/news-collector.js';
 import { GroqClient, MongoUsageStore } from './ai/groq.js';
 import { StoryAnalyzer } from './ai/story-analyzer.js';
+import { scoringConfig } from './news/scoring.js';
 import { MongoMatchingStore } from './db/matching-store.js';
 import { Matcher } from './matching/matcher.js';
 import { MarketData } from './matching/market.js';
@@ -91,7 +92,7 @@ if (RUN_TOKENS) {
   // Radar de narratives : thèmes qui accélèrent dans les noms des nouveaux tokens. Alertes branchées sur Telegram plus bas.
   if (!DRY && radarConfig.enabled && !process.argv.includes('--no-narratives')) {
     // Résumé IA des narratives : modèle à part (config/narratives.json, aiModel), donc quota Groq séparé de l'analyse des actus.
-    const groq = process.env.GROQ_API_KEY && !process.argv.includes('--no-ai') ? new GroqClient({ model: radarConfig.aiModel }) : null;
+    const groq = process.env.GROQ_API_KEY && !process.argv.includes('--no-ai') ? [radarConfig.aiModel, radarConfig.aiFallbackModel].filter(Boolean).map((model) => new GroqClient({ model })) : [];
     radar = new NarrativeRadar(db, { groq });
     radar.start();
   }
@@ -103,6 +104,8 @@ if (RUN_NEWS) {
 
   if (process.argv.includes('--no-ai')) {
     log.info('Analyse IA désactivée (--no-ai)');
+  } else if (scoringConfig.ai.enabled === false) {
+    log.notice('Analyse IA des actus en pause (config/scoring.json, ai.enabled) : collecte des actus active, pas d\'alerte de matching');
   } else if (!process.env.GROQ_API_KEY) {
     log.warn("GROQ_API_KEY absent : pas d'analyse IA");
   } else {
