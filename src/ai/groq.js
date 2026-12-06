@@ -47,14 +47,15 @@ export class GroqClient {
   }
 
   // Appel JSON à schéma strict. Renvoie { data, usage, ms }.
-  async jsonCompletion({ system, user, schema, schemaName = 'result', maxTokens = 4000, estimatedTokens = 3000, minRequests = 30 }) {
+  async jsonCompletion({ system, user, schema, schemaName = 'result', maxTokens = 4000, estimatedTokens = 3000, minRequests = 30, temperature, reasoningEffort = 'low' }) {
     await this.#waitForCapacity(estimatedTokens, minRequests);
     const t0 = Date.now();
     const { data: res, response } = await this.client.chat.completions
       .create({
         model: this.model,
-        reasoning_effort: 'low',
+        reasoning_effort: reasoningEffort,
         max_completion_tokens: maxTokens,
+        ...(temperature != null ? { temperature } : {}),
         response_format: { type: 'json_schema', json_schema: { name: schemaName, strict: true, schema } },
         messages: [
           { role: 'system', content: system },

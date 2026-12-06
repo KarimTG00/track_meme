@@ -155,12 +155,16 @@ Options de `npm start` : `-- --no-ai` (sans IA), `-- --no-buzz` (sans comptage B
 
 ## Radar de narratives
 
-- Toutes les 15 min, le bot repère les mots (noms et tickers) qui reviennent de plus en plus dans les nouveaux tokens pump.fun : fréquence sur 1 h et sur 6 h comparée aux 24 h d'avant (« ×5 » = 5 fois plus fréquent).
-- Un thème compte seulement s'il vient de plusieurs créateurs différents. Les mots qui désignent les mêmes tokens sont regroupés.
+- **Seuls les tokens avec une vraie description comptent** (au moins 4 mots significatifs, liens retirés). Les signatures d'outils de lancement (« Deployed using », « memes from », « Launched on discord.gg/... ») et les tokens sans description sont ignorés.
+- Toutes les 15 min, le bot repère les mots de ces descriptions (et des noms et tickers) qui reviennent de plus en plus : fréquence sur 1 h et sur 6 h comparée aux 24 h d'avant (« ×5 » = 5 fois plus fréquent).
+- Un thème compte seulement s'il vient de plusieurs créateurs différents. Un thème ne compte que les tokens qui contiennent son mot principal ; les mots qui désignent les mêmes tokens sont affichés entre parenthèses.
+- Les signatures d'outils de lancement plus longues (même texte sous des noms tous différents, ex. « Issuer: the launch workbench... ») sont aussi écartées.
+- **L'IA classe les descriptions de chaque thème** : sujet précis (« topic » : personne, événement, produit, peur, mème), hype générique, outil de lancement, ou mélange. Le thème n'est gardé que si c'est un sujet précis et que les descriptions sur ce sujet couvrent au moins la moitié de ses tokens. Le titre affiché est ce sujet. Sans réponse de l'IA, aucun thème n'est affiché ni alerté.
+- **Âge et élan** : 🌱 narrative jeune ou 🍂 tardive (âge depuis le premier token de la vague actuelle, une vague s'arrête après 2 h sans token), et nombre de tokens sur les 30 dernières minutes contre les 30 d'avant (🔼 / 🔽). Un token fait partie de la narrative s'il contient au moins 2 de ses mots.
 - Pour chaque thème :
-  - 🧠 un résumé IA de la narrative : à quoi elle fait référence et pourquoi maintenant, d'après les noms, les descriptions et les actus. « Déduit des noms » ou « hypothèse » si ce n'est pas écrit clairement. Un appel Groq groupé, seulement pour les nouveaux thèmes (cache de 2 h). Modèle `openai/gpt-oss-120b`, et `openai/gpt-oss-20b` en secours si son quota est épuisé (`aiModel` et `aiFallbackModel` dans `config/narratives.json`) ;
+  - 🧠 un résumé IA de la narrative : à quoi elle fait référence et pourquoi maintenant, d'après les descriptions, les noms et les actus. « Lecture probable » si ce n'est pas écrit noir sur blanc. Un appel Groq groupé, seulement pour les nouveaux thèmes (cache de 2 h). Modèle `openai/gpt-oss-120b`, et `openai/gpt-oss-20b` en secours si son quota est épuisé (`aiModel` et `aiFallbackModel` dans `config/narratives.json`) ;
   - l'argent suit-il (tokens échangés, ×2, ×5, achats sur 5 min) ;
-  - les 3 meilleurs tokens avec leur description pump.fun 📝 et leur adresse ;
+  - les 3 derniers tokens créés (avec leur âge, leur description 📝 et leur adresse), et le meilleur jusqu'ici 🏆 pour le contexte ;
   - les actus vraiment liées (choisies par l'IA). « Aucune actu » veut souvent dire que la narrative est née sur pump.fun ou sur X.
-- Alerte Telegram 🧭 quand un thème atteint 8 tokens, 6 créateurs et ×6 (une fois par thème toutes les 6 h, 3 par heure au plus). Commande `/narratives` à tout moment.
-- `npm run narratives` : même calcul en console, plus l'historique des thèmes repérés (`-- --no-ai` pour ne pas appeler Groq). Réglages : `config/narratives.json`. Option `-- --no-narratives`.
+- Alerte Telegram 🧭 seulement pour une narrative **née il y a moins de 2 h et qui accélère encore**, avec au moins 8 tokens, 6 créateurs et ×6 (une fois par thème toutes les 6 h, 3 par heure au plus). Raison : la plupart des tokens font leur sommet en moins de 15 min, une narrative de 6 h est en général déjà passée. `/narratives` montre aussi les narratives tardives, marquées 🍂.
+- `npm run narratives` : même calcul en console, plus les thèmes écartés avec la raison et l'historique des thèmes repérés (`-- --no-ai` pour ne pas appeler Groq). Réglages : `config/narratives.json`. Option `-- --no-narratives`.

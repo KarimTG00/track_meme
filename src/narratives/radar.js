@@ -1,23 +1,69 @@
-// Radar de narratives : repère les thèmes dont la fréquence accélère dans les noms des nouveaux tokens pump.fun.
+// Radar de narratives : repère les thèmes dont la fréquence accélère dans les nouveaux tokens pump.fun.
+// Seuls les tokens avec une vraie description comptent (pas les signatures d'outils comme « Deployed using ») :
+// les mots viennent de la description, du nom et du ticker, et l'IA valide que les descriptions ont un sujet précis commun.
 // Les créateurs de pump.fun réagissent à l'attention en quelques minutes : un mot qui revient soudain dans les
 // créations, chez plusieurs créateurs différents, signale une narrative qui se forme (souvent avant la presse).
 //   accélération (« lift ») = fréquence du mot sur la fenêtre récente / fréquence sur les 24 h d'avant
 //   anti-spam : nombre de créateurs différents (un seul créateur en série ne compte qu'une fois)
 //   regroupement : les mots qui désignent les mêmes tokens (open + openai, kimchi + 1kimchi) forment un thème
 // Pour chaque thème : l'argent suit-il (étude des tokens : échangés, ×2, meilleur multiple) et quelle actu en parle.
-// Description des tokens (métadonnées pump.fun) et résumé IA de la narrative (un appel Groq groupé, en cache 2 h par thème).
+// Âge de la vague (depuis son premier token, sans trou de plus de waveGapMin) et élan (30 dernières min contre les 30 d'avant) :
+// sur pump.fun la plupart des tokens font leur sommet en moins de 15 min, donc seules les narratives jeunes qui accélèrent sont alertées.
+// Résumé IA de la narrative à partir des descriptions (un appel Groq groupé, en cache 2 h par thème) ; les thèmes flous sont écartés.
 import { readFileSync } from 'node:fs';
 import { log } from '../lib/logger.js';
 
 export const radarConfig = JSON.parse(readFileSync(new URL('../../config/narratives.json', import.meta.url), 'utf8'));
 const C = radarConfig;
 const IGNORE = new Set(C.ignoreWords);
+// Mots vides anglais : jamais un thème à eux seuls.
+const STOP = new Set(`a about above after again against all also am an and any are as at be because been before being below between both but by can
+could did do does doing down during each else even ever every few for from further get got had has have having he her here hers him his how i if in
+into is it its itself just let lets like make many may me more most much must my no nor not now of off on once only or other our out over own same
+she should so some such than that the their them then there these they this those through to too under until up us very was we were what when where
+which while who whom why will with would yet you your yours im dont cant wont isnt thats its ill ive youre theyre were gonna wanna`.split(/\s+/));
+
+// Description sur une ligne, sans liens, domaines ni @pseudos.
+function cleanDesc(d) {
+  if (!d) return null;
+  const s = String(d)
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/\b[\w-]+\.(gg|com|app|io|xyz|fun|net|org|me|so|ai|co|tv|link)(\/\S*)?/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return s.length >= 3 ? s : null;
+}
+
+// Mots significatifs d'une description (lettres seulement, 3 à 20 caractères).
+function descWords(desc) {
+  const out = new Set();
+  for (const w of String(desc ?? '').replace(/@\w+/g, ' ').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z]+/)) {
+    if (w.length >= 3 && w.length <= 20 && !STOP.has(w) && !IGNORE.has(w)) out.add(w);
+  }
+  return out;
+}
+
+// Une vraie description dit quelque chose : au moins minDescWords mots significatifs
+// (« Deployed using », « memes from », « Launched on discord.gg/... » sont rejetés).
+export function realDescription(desc) {
+  const d = cleanDesc(desc);
+  return d && descWords(d).size >= C.minDescWords ? d : null;
+}
 
 const EXPLAIN_SYSTEM = `You explain crypto memecoin narratives forming on pump.fun.
-For each theme you get a recurring word, sample token names/tickers created recently by different creators, their descriptions, and possibly related news headlines.
-Say in French, in 1 or 2 short sentences (max 35 words), what the narrative is about: who or what it refers to (person, animal, meme, event, product, catchphrase) and why people may be launching tokens about it now.
-Rely only on the given names, descriptions and headlines, plus well-known facts. Do not invent events. If it is unclear, say so briefly (e.g. "Origine floue : ...").
-confidence: "high" if descriptions or headlines clearly say it, "medium" if inferred from names, "low" if guessing.
+For each theme you get a recurring word, the descriptions written by the creators of recent tokens (with their names/tickers), and possibly related news headlines.
+The narrative must be defined from the DESCRIPTIONS: what subject do they share (person, event, product, meme, idea, catchphrase) and why launch tokens about it now?
+narrative: in French, 1 or 2 short sentences (max 35 words). Rely only on the descriptions, names and headlines, plus well-known facts. Do not invent events.
+kind: classify what the descriptions share.
+- "topic": they talk about the same identifiable subject: a person, event, product, company, meme, fear or idea. Examples: "Quantum computers just woke up and Bitcoin's encryption is cracking" (topic: quantum threat to Bitcoin), "support Samsung" (topic: Samsung), "Nicolas Cage" jokes.
+- "hype": only generic promises with no subject ("hold it, to the moon, 100x, let's cook, big profits").
+- "tool": text written by a launch platform or bot (issuer, workbench, deployed with, trading plan, slippage).
+- "mixed": descriptions unrelated to each other.
+Each description line shows the share of the theme's tokens that use it. Judge by the descriptions covering most of the tokens and ignore small outliers: one big topic plus a few unrelated tokens is still "topic".
+A description copied on many tokens by different creators is normal: it means the topic is spreading.
+subject: the shared subject in a few English words ("" if kind is not "topic").
+on_subject: the line numbers [n] (not the token counts) of the descriptions that are about that subject.
+confidence: "high" if the descriptions state the subject explicitly, "medium" if it is a reasonable reading of them, "low" if guessing.
 related_news: indexes of the listed headlines that are really about this theme (not just sharing a common word, e.g. "open" in "open world"). Empty if none.`;
 
 const EXPLAIN_SCHEMA = {
@@ -30,9 +76,12 @@ const EXPLAIN_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['id', 'narrative', 'confidence', 'related_news'],
+        required: ['id', 'kind', 'subject', 'on_subject', 'narrative', 'confidence', 'related_news'],
         properties: {
           id: { type: 'integer' },
+          kind: { type: 'string', enum: ['topic', 'hype', 'tool', 'mixed'] },
+          subject: { type: 'string' },
+          on_subject: { type: 'array', items: { type: 'integer' } },
           narrative: { type: 'string' },
           confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
           related_news: { type: 'array', items: { type: 'integer' } },
@@ -92,10 +141,9 @@ export function themesForWindow(tokens, win, now = Date.now()) {
       return inter / Math.min(c.mints.size, t.mints.size) >= C.mergeOverlap;
     });
     if (th) {
+      // Mot rattaché = simple alias : le thème ne compte et n'affiche que les tokens de son mot principal
+      // (sinon des mots génériques de descriptions collent ensemble des tokens sans rapport).
       th.words.push(c.word);
-      for (const m of c.mints) th.mints.add(m);
-      for (const cr of c.creators) th.creators.add(cr);
-      th.base = Math.max(th.base, c.base);
     } else {
       themes.push({ label: c.word, words: [c.word], mints: new Set(c.mints), creators: new Set(c.creators), base: c.base, lift: c.lift });
     }
@@ -148,9 +196,31 @@ export class NarrativeRadar {
   async compute(now = Date.now()) {
     const maxWin = Math.max(...C.windows.map((w) => w.minutes));
     const since = new Date(now - maxWin * 60_000 - C.baselineHours * 3600_000);
+    const tokenWords = new Map(); // mots du nom et du ticker
     const tokens = await this.tokens
-      .find({ createdAt: { $gte: since }, pool: 'pump' }, { projection: { mint: 1, symbol: 1, name: 1, creator: 1, createdAt: 1, words: 1 } })
-      .toArray();
+      .find({ createdAt: { $gte: since }, pool: 'pump', 'metadata.description': { $nin: [null, ''] } },
+        { projection: { mint: 1, symbol: 1, name: 1, creator: 1, createdAt: 1, words: 1, 'metadata.description': 1 } })
+      .toArray()
+      .then((docs) => { for (const d of docs) tokenWords.set(d.mint, d.words || []); return docs; })
+      .then((docs) => {
+        // Seuls les tokens avec une vraie description comptent ; mots = description + nom + ticker.
+        const kept = docs.flatMap((t) => {
+          const desc = realDescription(t.metadata.description);
+          return desc ? [{ mint: t.mint, symbol: t.symbol, name: t.name, creator: t.creator, createdAt: t.createdAt, desc }] : [];
+        });
+        // Signature d'outil de lancement : le même texte sur des tokens aux noms tous différents
+        // (une narrative recopie le texte ET le nom, ex. 49 « Quantum Panic » ; un outil met son texte sous n'importe quel nom).
+        const names = new Map();
+        for (const t of kept) {
+          const k = t.desc.toLowerCase();
+          if (!names.has(k)) names.set(k, { count: 0, names: new Set() });
+          const e = names.get(k);
+          e.count++;
+          e.names.add(String(t.name).toLowerCase().replace(/[^a-z0-9]/g, ''));
+        }
+        const boiler = (k) => { const e = names.get(k); return e.names.size >= C.boilerplateMinNames && e.names.size / e.count >= C.boilerplateNameRatio; };
+        return kept.filter((t) => !boiler(t.desc.toLowerCase())).map((t) => ({ ...t, words: [...new Set([...descWords(t.desc), ...(tokenWords.get(t.mint) || [])])] }));
+      });
 
     // Un thème vu sur les deux fenêtres garde sa version la plus forte (la fenêtre courte d'abord).
     const merged = new Map();
@@ -166,22 +236,34 @@ export class NarrativeRadar {
         }
       }
     }
-    const themes = [...new Set(merged.values())].sort((a, b) => b.creators - a.creators).slice(0, C.maxThemes);
+    let themes = [...new Set(merged.values())].sort((a, b) => b.creators - a.creators).slice(0, C.maxCandidates);
     if (!themes.length) return [];
 
     // L'argent suit-il ? (étude des tokens)
     const allMints = themes.flatMap((t) => t.tokens.map((x) => x.mint));
     const study = new Map((await this.study.find({ _id: { $in: allMints } }, { projection: { maxX: 1, lastX: 1, firstSeenAt: 1, 'snaps.m5.b': 1 } }).toArray()).map((d) => [d._id, d]));
     // Quelle actu en parle ? (titres des sujets des dernières 24 h)
-    // Descriptions des tokens (métadonnées IPFS récupérées par le collecteur).
-    const metas = new Map((await this.tokens
-      .find({ mint: { $in: allMints }, 'metadata.description': { $nin: [null, ''] } }, { projection: { mint: 1, 'metadata.description': 1 } })
-      .toArray()).map((d) => [d.mint, d.metadata.description]));
     const stories = await this.stories
       .find({ lastSeenAt: { $gte: new Date(now - 24 * 3600_000) } }, { projection: { title: 1, 'scores.total': 1, sources: 1 } })
       .toArray();
 
     for (const th of themes) {
+      // Âge de la vague : on remonte depuis le token le plus récent tant que l'écart entre deux tokens reste sous waveGapMin.
+      // Un token fait partie de la narrative s'il contient au moins 2 mots du thème (le seul mot s'il n'y en a qu'un) :
+      // un mot courant seul (« woke » dans « woke up on the seabed ») ne relance pas la vague.
+      const need = Math.min(2, th.words.length);
+      const inTheme = (t) => th.words.filter((w) => t.words.includes(w)).length >= need;
+      const times = tokens.filter(inTheme).map((t) => new Date(t.createdAt).getTime()).sort((a, b) => a - b);
+      let start = times[times.length - 1];
+      for (let i = times.length - 1; i > 0 && times[i] - times[i - 1] <= C.waveGapMin * 60_000; i--) start = times[i - 1];
+      th.startedAt = new Date(start);
+      th.ageMin = Math.round((now - start) / 60_000);
+      th.ageCapped = start === times[0] && start - since.getTime() < C.waveGapMin * 60_000; // la vague a peut-être commencé avant nos données
+      const M = C.momentumMin * 60_000;
+      th.lastN = times.filter((x) => x > now - M).length;
+      th.prevN = times.filter((x) => x > now - 2 * M && x <= now - M).length;
+      th.accelerating = th.lastN >= C.minRecentTokens && th.lastN >= th.prevN;
+
       const s = th.tokens.map((t) => study.get(t.mint)).filter(Boolean);
       th.money = {
         studied: s.length,
@@ -190,10 +272,12 @@ export class NarrativeRadar {
         x5: s.filter((d) => d.maxX >= 5).length,
         buys5m: s.reduce((a, d) => a + (d.snaps?.m5?.b ?? 0), 0),
       };
-      th.best = th.tokens
-        .map((t) => ({ mint: t.mint, symbol: t.symbol, name: t.name, desc: cleanDesc(metas.get(t.mint)), maxX: study.get(t.mint)?.maxX ?? null, lastX: study.get(t.mint)?.lastX ?? null }))
-        .sort((a, b) => (b.maxX ?? 0) - (a.maxX ?? 0))
-        .slice(0, 3);
+      // Tokens les plus récents (ce qu'il est encore temps de regarder), plus le meilleur jusqu'ici pour le contexte.
+      const view = (t) => ({ mint: t.mint, symbol: t.symbol, name: t.name, desc: t.desc, createdAt: t.createdAt, maxX: study.get(t.mint)?.maxX ?? null, lastX: study.get(t.mint)?.lastX ?? null });
+      const core = th.tokens.filter(inTheme).length ? th.tokens.filter(inTheme) : th.tokens;
+      th.recent = [...core].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 3).map(view);
+      const top = core.map(view).sort((a, b) => (b.maxX ?? 0) - (a.maxX ?? 0))[0];
+      th.top = top?.maxX >= 2 && !th.recent.some((r) => r.mint === top.mint) ? top : null;
       // Actus liées : seulement les mots spécifiques (« openai » plutôt que « open », contenu dans « openai »).
       const specific = th.words.filter((w) => w.length >= 4 && !th.words.some((o) => o !== w && o.includes(w)));
       const words = specific.length ? specific : th.words;
@@ -201,14 +285,24 @@ export class NarrativeRadar {
       const linked = stories.filter((st) => re.test(st.title)).sort((a, b) => (b.scores?.total ?? 0) - (a.scores?.total ?? 0));
       th.news = linked.slice(0, 4).map((st) => ({ title: st.title, score: st.scores?.total ?? null }));
       th.newsCount = linked.length;
-      // Échantillon pour le résumé IA : noms variés et descriptions distinctes.
-      const seen = new Set();
-      th.sample = th.tokens.map((t) => ({ symbol: t.symbol, name: t.name, desc: cleanDesc(metas.get(t.mint)) }))
-        .filter((t) => { const k = `${t.name}|${t.desc}`.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; })
-        .slice(0, 8);
+      // Échantillon pour l'IA : descriptions distinctes (le nombre de répétitions est indiqué).
+      const byDesc = new Map();
+      for (const t of th.tokens) {
+        const k = t.desc.toLowerCase();
+        const e = byDesc.get(k);
+        if (e) e.count++;
+        else byDesc.set(k, { symbol: t.symbol, name: t.name, desc: t.desc, count: 1 });
+      }
+      th.distinctDescs = byDesc.size;
+      th.sample = [...byDesc.values()].sort((a, b) => b.count - a.count).slice(0, 8);
       delete th.tokens;
     }
     await this.explain(themes, now);
+    // On ne garde que les narratives que l'IA a pu définir à partir des descriptions.
+    this.rejected = themes.filter((t) => !t.explain?.clear).map((t) => ({ label: t.label, why: t.explain ? `[${t.explain.kind}, sujet « ${t.explain.subject || 'aucun'} », ${t.explain.share} % des tokens, confiance ${t.explain.confidence}] ${t.explain.narrative}` : 'pas de résumé IA' }));
+    themes = themes.filter((t) => t.explain?.clear)
+      .sort((a, b) => Number(b.accelerating) - Number(a.accelerating) || a.ageMin - b.ageMin) // jeunes et en accélération d'abord
+      .slice(0, C.maxThemes);
     for (const th of themes) delete th.sample;
     return themes;
   }
@@ -219,8 +313,8 @@ export class NarrativeRadar {
     const todo = themes.filter((t) => !this.explained.has(t.label));
     if (this.groqs.length && todo.length) {
       const user = todo.map((t, i) => [
-        `Theme ${i}: "${t.label}"${t.words.length > 1 ? ` (also: ${t.words.filter((w) => w !== t.label).join(', ')})` : ''}, ${t.n} tokens in ${t.window} by ${t.creators} creators`,
-        ...t.sample.map((x) => `- $${x.symbol} "${x.name}"${x.desc ? ` : ${x.desc.slice(0, 200)}` : ''}`),
+        `Theme ${i}: "${t.label}"${t.words.length > 1 ? ` (also: ${t.words.filter((w) => w !== t.label).join(', ')})` : ''}, ${t.n} tokens in ${t.window} by ${t.creators} creators, ${t.distinctDescs} distinct descriptions`,
+        ...t.sample.map((x, j) => `- [${j}] ${Math.round((x.count / t.n) * 100)}% of the tokens (${x.count}), e.g. $${x.symbol} "${x.name}" : ${x.desc.slice(0, 250)}`),
         ...(t.news?.length ? t.news.map((n, j) => `- headline ${j}: ${n.title}`) : ['- no headline found']),
       ].join('\n')).join('\n\n');
       const errors = [];
@@ -228,12 +322,15 @@ export class NarrativeRadar {
       if (groq.pausedUntil > now) continue; // quota épuisé récemment : on passe au modèle suivant
       try {
         this.stats.aiRequests++;
-        const { data } = await groq.jsonCompletion({ system: EXPLAIN_SYSTEM, user, schema: EXPLAIN_SCHEMA, schemaName: 'narratives', maxTokens: 2500, estimatedTokens: 2500 });
+        const { data } = await groq.jsonCompletion({ system: EXPLAIN_SYSTEM, user, schema: EXPLAIN_SCHEMA, schemaName: 'narratives', estimatedTokens: 4000, reasoningEffort: 'medium', maxTokens: 6000 });
         for (const r of data.themes) {
           const t = todo[r.id];
           if (t && r.narrative) {
             const related = (t.news ?? []).filter((_, j) => r.related_news.includes(j)).map((n) => n.title);
-            this.explained.set(t.label, { narrative: r.narrative.trim().slice(0, 300), confidence: r.confidence, related, at: now });
+            // Part des tokens du thème couverts par les descriptions « sur le sujet » (une description recopiée compte autant de fois).
+            const covered = t.sample.filter((_, j) => r.on_subject.includes(j)).reduce((a, x) => a + x.count, 0);
+            const clear = r.kind === 'topic' && covered / t.n >= C.minSubjectShare;
+            this.explained.set(t.label, { clear, kind: r.kind, subject: r.subject.trim(), share: Math.round((covered / t.n) * 100), narrative: r.narrative.trim().slice(0, 300), confidence: r.confidence, related, at: now });
           }
         }
         errors.length = 0;
@@ -247,7 +344,7 @@ export class NarrativeRadar {
     }
     for (const t of themes) {
       const e = this.explained.get(t.label);
-      if (e) t.explain = { narrative: e.narrative, confidence: e.confidence };
+      if (e) t.explain = { clear: e.clear, kind: e.kind, subject: e.subject, share: e.share, narrative: e.narrative, confidence: e.confidence };
       // Actus : celles que l'IA juge liées ; sans IA, les 2 premières trouvées par mot-clé.
       if (t.news) t.news = (e ? t.news.filter((n) => e.related.includes(n.title)) : t.news).slice(0, 2);
     }
@@ -267,7 +364,7 @@ export class NarrativeRadar {
         update: {
           $setOnInsert: { firstSeenAt: at },
           $set: { lastSeenAt: at, words: t.words, explain: t.explain ?? null, last: { window: t.window, n: t.n, creators: t.creators, lift: t.lift, money: t.money }, expireAt: new Date(now + C.retentionDays * 86_400_000) },
-          $push: { history: { $each: [{ at, window: t.window, n: t.n, creators: t.creators, lift: t.lift, x2: t.money.x2 }], $slice: -100 } },
+          $push: { history: { $each: [{ at, window: t.window, n: t.n, creators: t.creators, lift: t.lift, x2: t.money.x2, ageMin: t.ageMin, lastN: t.lastN, prevN: t.prevN }], $slice: -100 } },
         },
         upsert: true,
       },
@@ -279,6 +376,7 @@ export class NarrativeRadar {
     for (const t of themes) {
       if (this.alertTimes.length >= A.maxPerHour) break;
       if (t.n < A.minTokens || t.creators < A.minCreators || t.lift < A.minLift) continue;
+      if (t.ageMin > A.maxAgeMin || t.ageCapped || !t.accelerating) continue; // trop vieille ou qui ralentit : les tokens ont déjà fait leur sommet
       const prev = existing.get(t.label);
       if (prev?.lastAlertAt && now - prev.lastAlertAt.getTime() < A.cooldownHours * 3600_000) continue;
       try {
@@ -286,7 +384,7 @@ export class NarrativeRadar {
         await this.col.updateOne({ _id: t.label }, { $set: { lastAlertAt: at } });
         this.alertTimes.push(now);
         this.stats.alerts++;
-        log.notice(`🧭 Narrative : « ${t.label} » (${t.n} tokens, ${t.creators} créateurs, ×${t.lift})`);
+        log.notice(`🧭 Narrative : « ${t.label} » (${t.n} tokens, ${t.creators} créateurs, ×${t.lift}, née il y a ${t.ageMin} min)`);
       } catch (err) {
         log.warn(`Radar de narratives, alerte « ${t.label} » : ${err.message}`);
       }
@@ -295,30 +393,34 @@ export class NarrativeRadar {
 }
 
 const fx = (x) => (x == null ? '?' : `×${x.toFixed(2)}`);
-// Description sur une ligne, sans liens ni espaces superflus.
-function cleanDesc(d) {
-  if (!d) return null;
-  const s = String(d).replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim();
-  return s.length >= 3 ? s : null;
-}
-const CONF = { high: '', medium: ' (déduit des noms)', low: ' (hypothèse)' };
+const age = (min) => (min < 60 ? `${min} min` : min < 1440 ? `${(min / 60).toFixed(1).replace('.0', '')} h` : `${(min / 1440).toFixed(1).replace('.0', '')} j`);
+const minutesAgo = (d) => Math.max(0, Math.round((Date.now() - new Date(d).getTime()) / 60_000));
+const CONF = { high: '', medium: ' (lecture probable)', low: ' (hypothèse)' };
 
 export function formatTheme(t, { alert = false } = {}) {
   const lines = [];
-  const others = t.words.filter((w) => w !== t.label);
-  lines.push(`${alert ? '🧭 <b>Narrative qui monte</b> : ' : '🧭 '}<b>${esc(t.label)}</b>${others.length ? ` (${esc(others.slice(0, 4).join(', '))})` : ''}`);
+  // Titre : le sujet trouvé par l'IA dans les descriptions ; les mots repérés par le comptage entre parenthèses.
+  const title = t.explain?.subject || t.label;
+  lines.push(`${alert ? '🧭 <b>Narrative qui monte</b> : ' : '🧭 '}<b>${esc(title)}</b> (mots : ${esc(t.words.slice(0, 5).join(', '))})`);
   lines.push(`${t.n} tokens sur ${t.window} par ${t.creators} créateurs · ×${t.lift} par rapport aux 24 h d'avant (${t.base} tokens)` +
     (t.other ? ` · sur ${t.other.window} : ${t.other.n} tokens` : ''));
+  if (t.ageMin != null) {
+    const young = t.ageMin <= C.alert.maxAgeMin && !t.ageCapped;
+    lines.push(`${young ? '🌱' : '🍂'} née il y a ${t.ageCapped ? 'plus de ' : ''}${age(t.ageMin)}${young ? '' : ' (tardive : les premiers tokens ont sans doute fait leur sommet)'}` +
+      ` · ${C.momentumMin} dernières min : ${t.lastN} token(s), avant : ${t.prevN} ${t.accelerating ? '🔼' : '🔽'}`);
+  }
   if (t.explain) lines.push(`🧠 <i>${esc(t.explain.narrative)}</i>${CONF[t.explain.confidence] ?? ''}`);
   const m = t.money;
   if (m) lines.push(`💰 ${m.traded}/${m.studied} échangés · ${m.x2} ont fait ×2 · ${m.x5} ×5 · ${m.buys5m} achats sur leurs 5 premières min`);
   if (t.news?.length) for (const n of t.news) lines.push(`📰 ${esc(n.title).slice(0, 100)}${n.score != null ? ` (${Math.round(n.score)}/100)` : ''}`);
   else lines.push('📰 aucune actu trouvée dans nos sources : narrative née sur pump.fun ou sur X');
-  for (const b of t.best || []) {
-    lines.push(`• <b>$${esc(b.symbol)}</b> ${esc(b.name).slice(0, 30)} · max ${fx(b.maxX)} · actuel ${fx(b.lastX)}` +
-      (b.desc ? `\n  📝 ${esc(b.desc.length > 140 ? `${b.desc.slice(0, 140)}…` : b.desc)}` : '\n  📝 pas de description') +
+  if (t.recent?.length) lines.push('🆕 Derniers tokens :');
+  for (const b of t.recent || []) {
+    lines.push(`• <b>$${esc(b.symbol)}</b> ${esc(b.name).slice(0, 30)} · créé il y a ${age(minutesAgo(b.createdAt))} · max ${fx(b.maxX)} · actuel ${fx(b.lastX)}` +
+      `\n  📝 ${esc(b.desc.length > 140 ? `${b.desc.slice(0, 140)}…` : b.desc)}` +
       `\n  <code>${esc(b.mint)}</code>`);
   }
+  if (t.top) lines.push(`🏆 Meilleur jusqu'ici : <b>$${esc(t.top.symbol)}</b> ${esc(t.top.name).slice(0, 30)} · max ${fx(t.top.maxX)} · actuel ${fx(t.top.lastX)} · créé il y a ${age(minutesAgo(t.top.createdAt))}`);
   return lines.join('\n');
 }
 

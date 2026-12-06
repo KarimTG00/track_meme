@@ -19,9 +19,15 @@ const db = await connectMongo();
 try {
   const t0 = Date.now();
   const groq = process.env.GROQ_API_KEY && !process.argv.includes('--no-ai') ? [radarConfig.aiModel, radarConfig.aiFallbackModel].filter(Boolean).map((model) => new GroqClient({ model })) : [];
-  const themes = await new NarrativeRadar(db, { groq }).compute();
+  const radar = new NarrativeRadar(db, { groq });
+  const themes = await radar.compute();
   console.log(`\n=== Radar de narratives : ${themes.length} thème(s) en accélération (calcul en ${((Date.now() - t0) / 1000).toFixed(1)} s) ===\n`);
   for (const t of themes) console.log(plain(formatTheme(t)) + '\n');
+  if (radar.rejected?.length) {
+    console.log(`--- Écartés (descriptions sans sujet précis commun) : ${radar.rejected.length} ---`);
+    for (const r of radar.rejected) console.log(`✗ ${r.label} : ${r.why}`);
+    console.log('');
+  }
 
   const past = await db.collection('narratives')
     .find({ lastSeenAt: { $gte: new Date(Date.now() - days * 86_400_000) } })
