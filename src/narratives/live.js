@@ -1,6 +1,7 @@
 // Suivi en temps réel d'une narrative alertée : chaque nouveau token pump.fun qui en fait partie est envoyé sur Telegram.
 // Chaque suivi a un identifiant court (N1, N2...), s'arrête seul après live.maxHours, ou avec /stop_N1 (ou /stop all).
-// Un token fait partie de la narrative s'il contient au moins 2 de ses mots (nom, ticker ou description) ; on attend
+// Un token fait partie de la narrative s'il contient au moins 2 de ses mots (nom, ticker ou description), ou un de ses mots
+// principaux pour une narrative de fond ; on attend
 // sa description (métadonnées, ~5 s) au plus descWaitSec avant de décider.
 import { log } from '../lib/logger.js';
 import { radarConfig, descWords } from './radar.js';
@@ -43,7 +44,7 @@ export class NarrativeLive {
     if (same) return same._id;
     const { seq } = await this.col.findOneAndUpdate({ _id: '__seq' }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: 'after' });
     const w = {
-      _id: `N${seq}`, seq, nid: theme.nid ?? null, label: theme.label, subject: theme.explain?.subject || theme.label, words: theme.words,
+      _id: `N${seq}`, seq, nid: theme.nid ?? null, label: theme.label, subject: theme.explain?.subject || theme.label, words: theme.words, core: theme.core ?? [],
       need: Math.min(2, theme.words.length), startedAt: new Date(now), endsAt: new Date(now + L.maxHours * 3600_000),
       active: true, sent: 0, skipped: 0,
     };
@@ -94,7 +95,8 @@ export class NarrativeLive {
   // Renvoie le suivi dont le token fait partie, ou null.
   match(doc, description) {
     const ws = new Set([...(doc.words || []), ...descWords(cleanDesc(description))]);
-    return this.active().find((w) => w.words.filter((x) => ws.has(x)).length >= w.need) ?? null;
+    // Un mot principal suffit (narratives de fond, ex. « quantum ») ; sinon au moins need mots de la narrative.
+    return this.active().find((w) => (w.core ?? []).some((x) => ws.has(x)) || w.words.filter((x) => ws.has(x)).length >= w.need) ?? null;
   }
 
   async #evaluate(doc, description, now = Date.now()) {
@@ -134,7 +136,7 @@ export function formatLiveToken(w, doc, description, now = Date.now()) {
 }
 
 export function formatWatches(watches, now = Date.now()) {
-  if (!watches.length) return '📡 Aucun suivi en temps réel en cours. Un suivi démarre avec chaque alerte 🔥 (narrative confirmée).';
+  if (!watches.length) return '📡 Aucun suivi en temps réel en cours. Un suivi démarre avec chaque vague 🌊 d\'une narrative de fond.';
   return ['📡 <b>Suivis en temps réel</b>', ...watches.map((w) => {
     const left = Math.max(0, Math.round((w.endsAt.getTime() - now) / 60_000));
     return `• <b>${w._id}</b> ${esc(w.subject)} · ${w.sent} envoyé(s)${w.skipped ? `, ${w.skipped} non envoyé(s) (limite)` : ''} · reste ${left < 60 ? `${left} min` : `${(left / 60).toFixed(1)} h`} · /stop_${w._id}`;

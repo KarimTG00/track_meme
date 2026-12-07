@@ -105,6 +105,7 @@ Options de `npm start` : `-- --no-ai` (sans IA), `-- --no-buzz` (sans comptage B
   - `/recap` : matchs des dernières 24 h, alertés 🎯 ou témoins 👀, avec score, sujet, résultat (multiple actuel et maximum) et adresse du token (un appui la copie) ;
   - `/recap 6` : même chose sur les 6 dernières heures (de 1 à 168) ;
   - `/narratives` : narratives 🔥 confirmées, ⏳ concentrées et 🌱 en formation dans les nouveaux tokens pump.fun ;
+  - `/fond` : narratives de fond 👑 (classement, vagues en cours) et candidates, avec ce qui leur manque ;
   - `/suivis` : suivis en temps réel en cours ; `/stop_N3` (ou `/stop N3`) arrête le suivi N3, `/stop all` les arrête tous ;
   - `/help` : aide.
   Seul le chat `TELEGRAM_CHAT_ID` reçoit une réponse.
@@ -173,8 +174,19 @@ Options de `npm start` : `-- --no-ai` (sans IA), `-- --no-buzz` (sans comptage B
   - l'argent suit-il (tokens échangés, ×2, ×5, achats sur 5 min) ;
   - les 3 derniers tokens créés (avec leur âge, leur description 📝 et leur adresse), et le meilleur jusqu'ici 🏆 pour le contexte ;
   - la validation par l'actu (✅ nos sources, ✅ recherche web avec le lien, la date et la source, ❌ aucune actu).
-- Alerte Telegram « 🔥 Narrative confirmée » seulement pour une narrative confirmée, une seule fois par narrative.
-- **Suivi en temps réel** : chaque alerte 🔥 démarre un suivi avec un identifiant court (N1, N2...). Pendant 6 h, chaque nouveau token pump.fun de la narrative (au moins 2 de ses mots dans le nom, le ticker ou la description, attendue jusqu'à 20 s) est envoyé sur Telegram avec son âge, sa description, son adresse et un lien pump.fun. Au plus 30 tokens par heure et par suivi. Arrêt : `/stop_N3`, `/stop all`, ou automatiquement après 6 h. Réglages : section `live` de `config/narratives.json`.
+- Depuis le 2026-12-07, le radar n'envoie plus d'alerte lui-même (`alert.enabled: false`) : il alimente les **narratives de fond** (ci-dessous) et reste visible dans `/narratives`. Avec `alert.enabled: true`, il alerterait « 🔥 Narrative confirmée » une fois par narrative.
+- **L'actu trouvée par recherche web doit vraiment concerner les tokens** : le mot ou le nom qui les relie (donné par l'IA) doit apparaître dans au moins 30 % des tokens de la narrative (`newsCheck.minLinkShare`), sinon ❌ « actu écartée ». Exemple écarté : un modèle de hype « this coin is stable, support Samsung / Google / GTA 7 » rattaché à une actu GTA 7 présente dans un seul token.
+
+### Narratives de fond (`src/narratives/fond.js`, section `fond`)
+
+Le modèle retenu : suivre une narrative **de fond**, qui reste d'actualité et relance des vagues (ex. le quantique : 439 créateurs, présent 60 % des heures, 3 vagues en 2 jours), puis chercher les leaders qui naissent dans ses vagues. Les narratives superficielles (une seule vague) ne comptent pas. Mesuré sur le quantique : ses plus gros gagnants ($QBRO ×66, $QRL ×48, $QPANIC ×23) sont nés pendant une vague qui monte et ont mis 1 h 30 à 3 h pour atteindre leur sommet ; les copies créées quand la vague retombe ne font presque rien.
+
+- **Registre** (collection `narrative_fond`, identifiants F1, F2...) : chaque narrative concentrée du radar y entre ; les détections suivantes du même sujet l'enrichissent (même sujet, tokens en commun ou même mot principal). Ses **mots principaux** sont ceux présents dans au moins 60 % de ses tokens, hors mots trop larges (bitcoin, blockchain, stable...), en gardant les 2 plus répandus (« quantum » plutôt que « qpanic ») : le radar choisit ses mots d'après leur hausse, or une narrative de fond présente en permanence ne « monte » plus. Deux narratives qui partagent un mot principal sont fusionnées (QPANIC, QRL et QBRO sont toutes « quantum »). Un token en fait partie s'il contient un de ses mots principaux, ou 2 de ses mots fréquents.
+- **Mesure** (toutes les 15 min, sur 24 h, part de TOUS les nouveaux tokens pump.fun) : présence (heures où elle fait au moins 2 %), vagues (part sur 1 h au-dessus de 8 % après être redescendue sous 4 %), créateurs, part sur 6 h, 1 h et 30 min.
+- 👑 **Narrative de fond** : présente au moins 30 % des heures, au moins 2 vagues, au moins 150 créateurs, **et une actu l'explique** (vérifiée avec ses descriptions récentes si besoin). Alerte quand elle le devient ; classement par part sur 6 h ; alerte quand une autre la **détrône** (devant deux calculs de suite).
+- 🌊 **Vague** : quand la part d'une narrative de fond sur 30 min dépasse 8 % et monte, alerte et **suivi en temps réel** de ses nouveaux tokens ; ⏸️ pause quand la vague retombe (sous 4 %, ou sous la moitié de son pic), reprise à la vague suivante.
+
+- **Suivi en temps réel** : chaque vague 🌊 d'une narrative de fond (ou alerte 🔥 si le radar alerte) démarre un suivi avec un identifiant court (N1, N2...). Pendant 6 h, chaque nouveau token pump.fun de la narrative (au moins 2 de ses mots, ou un de ses mots principaux pour une narrative de fond, dans le nom, le ticker ou la description, attendue jusqu'à 20 s) est envoyé sur Telegram avec son âge, sa description, son adresse et un lien pump.fun. Au plus 30 tokens par heure et par suivi. Arrêt : `/stop_N3`, `/stop all`, ou automatiquement après 6 h. Réglages : section `live` de `config/narratives.json`.
 - **Suivi après signal** : chaque narrative concentrée est enregistrée (collection `narrative_signals`, 60 jours), confirmée ou non, avec un instantané de son leader (meilleur token du thème). `npm run narratives:results` mesure ensuite deux stratégies, frais compris :
   - **A. leader** : acheter le leader au moment du signal (nouveau sommet ou non, multiple actuel) ;
   - **B. copies (low cap)** : acheter à leur création les nouveaux tokens du thème créés dans les 6 h après le signal (×2, ×5, ×10, et 1 $ par copie avec prise de profit à ×2, ×3, ×5, ×10).

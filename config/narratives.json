@@ -48,13 +48,15 @@
     "webSearch": true,
     "maxEventAgeDays": 14,
     "cacheHours": 6,
-    "maxSearchesPerDay": 15
+    "maxSearchesPerDay": 15,
+    "minLinkShare": 0.3,
+    "_minLinkShare": "L'actu trouvée par recherche web n'est retenue que si son lien (mot ou nom donné par l'IA) apparaît dans au moins cette part des tokens de la narrative sur la dernière heure."
   },
   "mergeMintOverlap": 0.3,
   "_mergeMintOverlap": "Deux détections sont la même narrative si elles ont le même sujet ou au moins cette part de tokens en commun.",
   "alert": {
-    "_comment": "Alerte Telegram seulement pour une narrative confirmée (confirm + newsCheck), une seule fois par narrative, au plus maxPerDay par jour (UTC). cooldownHours : délai avant de réenregistrer une narrative concentrée non confirmée.",
-    "enabled": true,
+    "_comment": "Désactivé depuis le 2026-12-07 : seules les narratives de fond (section fond) alertent ; le radar reste visible dans /narratives. Si activé : alerte Telegram seulement pour une narrative confirmée (confirm + newsCheck), une seule fois par narrative, au plus maxPerDay par jour (UTC). cooldownHours : délai avant de réenregistrer une narrative concentrée non confirmée.",
+    "enabled": false,
     "cooldownHours": 6,
     "maxPerDay": 8
   },
@@ -63,6 +65,23 @@
   "_aiModel": "Modèle Groq du résumé de narrative (le grand reconnaît mieux les personnalités). Si son quota est épuisé, le modèle de secours prend le relais (quotas Groq séparés par modèle).",
   "retentionDays": 14,
   "signalRetentionDays": 60,
+  "fond": {
+    "_comment": "Narratives de fond : sujets qui restent d'actualité et relancent des vagues. Sur lookbackHours : présente (au moins presenceShare des nouveaux tokens pump.fun) au moins minPresence des heures, au moins minWaves vagues (part sur 1 h au-dessus de waveHigh après être redescendue sous waveLow), au moins minCreators créateurs, et une actu l'explique. Vague suivie en temps réel quand la part sur 30 min dépasse waveHigh et monte ; pause quand elle passe sous waveLow ou sous waveEndRatio de son pic.",
+    "enabled": true,
+    "lookbackHours": 24,
+    "presenceShare": 0.02,
+    "minPresence": 0.3,
+    "waveHigh": 0.08,
+    "waveLow": 0.04,
+    "waveEndRatio": 0.5,
+    "minWaves": 2,
+    "minCreators": 150,
+    "retentionDays": 14,
+    "coreShare": 0.6,
+    "coreMax": 2,
+    "_core": "Mots principaux d'une narrative : présents dans au moins coreShare de ses tokens, hors genericWords ; on garde les coreMax plus répandus sur pump.fun (« quantum » plutôt que « qpanic »). Un token contenant un mot principal fait partie de la narrative ; deux narratives qui partagent un mot principal sont fusionnées.",
+    "genericWords": ["bitcoin", "btc", "ethereum", "eth", "blockchain", "wallet", "network", "protocol", "defi", "nft", "chain", "onchain", "web", "digital", "stable", "first", "world", "people", "everyone", "power"]
+  },
   "live": {
     "_comment": "Suivi en temps réel démarré à chaque alerte : chaque nouveau token de la narrative (au moins 2 de ses mots dans le nom, le ticker ou la description) est envoyé sur Telegram. Arrêt : /stop_N1, /stop all, ou après maxHours.",
     "maxHours": 6,

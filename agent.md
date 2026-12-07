@@ -32,7 +32,7 @@ Repérer les actus chaudes, les faire analyser par une IA (score et tickers prob
 | 5 | Alertes Telegram | 🟡 code terminé et testé avec un faux client, **message de test réel à envoyer** (`npm run telegram:test -- --send`) |
 | 6 | Suivi des résultats | 🟡 actif sur Railway ; bilan avec `npm run results` |
 | 6 bis | Étude de tous les nouveaux tokens (×2 à ×1000, caractéristiques) | 🟡 actif sur Railway ; rapport `npm run study` après 24 h de données |
-| 6 ter | Radar de narratives (thèmes qui accélèrent sur pump.fun) | 🟡 refonte 2026-12-06 : 🌱 en formation / ⏳ concentrée / 🔥 confirmée par une actu ; à observer (`npm run narratives:results`, seuils dans `config/narratives.json`) |
+| 6 ter | Radar de narratives (thèmes qui accélèrent sur pump.fun) | 🟡 2026-12-07 : **narratives de fond** (👑 registre, classement, détrônement ; 🌊 vagues suivies en temps réel, pause au déclin) alimentées par le radar (🌱 / ⏳ / 🔥, sans alerte propre) ; à observer (`/fond`, seuils section `fond`) |
 | 7 | Test sans argent (2 à 4 semaines) | ⏳ à faire |
 | 8 | Hébergement, X et autres sources | 🟡 **hébergé sur Railway** depuis le 5 décembre (service `track_meme`, déployé depuis GitHub) ; X et autres sources plus tard |
 
@@ -149,6 +149,14 @@ scripts/
 ```
 
 ## Journal des modifications
+
+### 2026-12-07
+- **Contrôle du lien actu ↔ tokens** (cas « stable » signalé par l'utilisateur : modèle de hype « this coin is stable, support Samsung / Google / GTA 7 » validé par une actu GTA 7). L'actu de la recherche web n'est retenue que si son lien (`link`) apparaît dans au moins `newsCheck.minLinkShare` (30 %) des tokens de la dernière heure ; sinon ❌ « actu écartée ». Rejoué : « stable » n'est plus confirmée (lien « Block0 fee » dans 0 % des tokens). Références de citation « 【…】 » retirées. Consigne IA sur les modèles de hype (l'IA classe encore « stable » en sujet : seul le contrôle sans IA l'arrête).
+- **Mesure du quantique** (lecture seule) : 960 tokens, 615 créateurs en 48 h, vagues à 19,5 % (5/12 16:00), 15,8 % (6/12 07:30), 24,2 % (6/12 12:30). Copies au total comme la moyenne (×2 8,5 % contre 9,0 %), mais créées pendant une vague ≥ 15 % qui monte : 29 copies, 10,3 % ≥ ×10 (QBRO ×66 en 191 min, QRL ×48 en 150 min, QPANIC ×23 en 80 min) ; quand la vague retombe : 0 sur 62. Sur 49 h, seul le quantique a un profil de fond (présence 60 % des heures, 3 vagues) ; le reste est du vocabulaire générique.
+- **Narratives de fond** (modèle validé par l'utilisateur : suivre une narrative qui reste d'actualité et relance des vagues, chercher les leaders de ses vagues, surveiller qui la détrône) : `src/narratives/fond.js` (`NarrativeFond`, collection `narrative_fond`, F1, F2...), appelé par le radar après chaque calcul ; `/fond` ; suivi en temps réel avec mots principaux (`core`, un seul suffit). Alertes du radar désactivées (`alert.enabled: false`). Critères (section `fond`) : sur 24 h, présence ≥ 30 % des heures (≥ 2 % des nouveaux tokens), ≥ 2 vagues (≥ 8 % puis retour sous 4 %), ≥ 150 créateurs, actu confirmée.
+  - Mots principaux (`coreShare` 60 %, `coreMax` 2, `genericWords`) : sans eux le quantique était découpé en « qpanic », « realm », « technically » (le radar choisit les mots qui montent ; un mot toujours présent ne monte plus). Fusion des narratives qui partagent un mot principal.
+  - Rejeu sans IA du 6/12 05:00-17:00 UTC (actu supposée, faux Telegram, collection de test supprimée) : quantique 👑 n°1 à 07:30 (95 % des heures, 309 créateurs) ; 🌊 vague 1 à 07:30 ($QRL créé à 07:28, ×48 ; $FEPE 07:38, ×19), pause à 08:00 ; vague 2 à 12:00 ($QPANIC 12:05 ×23, $QBRO 12:20 ×66 envoyés à leur création), pause à 13:00 ; vague 3 à 15:30 (déclinaison « quantum-safe »), pause à 16:00.
+- **Signes précoces des leaders** (lecture seule, 478 copies quantiques) : un token de la narrative à ×5 dès 30 min refait ×2 dans 40 % des cas (×5 dans 20 %), contre 12 % et 2 % pour les autres tokens ; mais 90 % finissent sous ce prix d'entrée (médiane ×0,10). Petit échantillon (10 tokens) : pas encore d'alerte « leader ».
 
 ### 2026-12-06
 - **Concentration de l'attention + validation par une actu** (remarque de l'utilisateur : plusieurs narratives toutes les 15 min, c'est du bruit ; chaque narrative doit être expliquée par une actu).

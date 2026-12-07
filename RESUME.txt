@@ -44,11 +44,24 @@ Radar de narratives (le cœur actuel du projet)
      48 dernières heures ; sinon l'IA fait une recherche web. L'actu doit
      porter sur la même chose précise et dater de moins de 14 jours. Sans actu,
      la narrative n'est pas validée.
-- Alerte Telegram « 🔥 Narrative confirmée » seulement pour une narrative
-  confirmée, une seule fois par narrative, au plus 3 suivis en même temps.
+- Le radar n'alerte plus lui-même (depuis le 7/12) : il alimente les
+  narratives de fond ci-dessous. Il reste visible avec /narratives.
+- L'actu trouvée par recherche web doit vraiment concerner les tokens : le mot
+  qui les relie doit apparaître dans au moins 30 % d'entre eux.
+
+Narratives de fond (le modèle retenu le 7/12)
+- Une narrative de fond reste d'actualité et relance des vagues, comme le
+  quantique (439 créateurs, présent 60 % des heures, 3 vagues en 2 jours).
+- 👑 Elle le devient si, sur 24 h : présente au moins 30 % des heures (au moins
+  2 % des nouveaux tokens), au moins 2 vagues (au-dessus de 8 %), au moins 150
+  créateurs, et une actu l'explique. Alerte quand elle le devient, et quand une
+  autre la détrône.
+- 🌊 Nouvelle vague (plus de 8 % des nouveaux tokens sur 30 min, en hausse) :
+  alerte et suivi en temps réel de ses nouveaux tokens. Pause quand la vague
+  retombe, reprise à la vague suivante.
 
 Suivi en temps réel
-- Chaque alerte démarre un suivi avec un identifiant (N1, N2...).
+- Chaque vague 🌊 démarre un suivi avec un identifiant (N1, N2...).
 - Pendant 6 h, chaque nouveau token de la narrative arrive sur Telegram avec son
   âge, sa description, son adresse et un lien pump.fun.
 - Commandes : /suivis, /stop_N1 (ou /stop N1), /stop all
@@ -60,6 +73,7 @@ Mesure des résultats
   narratives repérées avant)
 
 Commandes Telegram
+- /fond : narratives de fond, vagues en cours, candidates
 - /narratives : narratives confirmées, concentrées et en formation
 - /suivis, /stop : suivis en temps réel
 - /recap : matchs entre actus et tokens (à l'arrêt, voir ci-dessous)
@@ -81,8 +95,13 @@ Constat, d'après nos données :
   moins souvent que la moyenne (2 à 7 %, contre 9,2 % pour l'ensemble des
   tokens).
 
-Idée retenue : stratégie « low cap » sur les narratives naissantes.
-- Repérer tôt une narrative confirmée (alerte 🔥).
+Idée retenue : suivre une narrative de fond et chercher les leaders de ses
+vagues.
+- Mesuré sur le quantique : ses plus gros gagnants (QBRO ×66, QRL ×48,
+  QPANIC ×23) sont nés pendant une vague qui monte, et ont mis 1 h 30 à 3 h à
+  atteindre leur sommet. Quand la vague retombe, presque rien ne marche.
+- Un token de la narrative déjà à ×5 au bout de 30 min refait ×2 dans 40 % des
+  cas, mais 90 % finissent sous ce prix (10 tokens seulement : à confirmer).
 - Acheter à leur création les nouveaux tokens qui copient la narrative (suivi
   en temps réel), pour entrer tout au début de la bonding curve.
 - Logique : on perd au plus sa mise sur les ratés, et quelques gros gagnants

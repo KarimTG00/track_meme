@@ -66,6 +66,7 @@ kind: classify what the descriptions share.
 - "mixed": descriptions unrelated to each other.
 Each description line shows the share of the theme's tokens that use it. Judge by the descriptions covering most of the tokens and ignore small outliers: one big topic plus a few unrelated tokens is still "topic".
 A description copied on many tokens by different creators is normal: it means the topic is spreading.
+But if the descriptions are the SAME hype template where only the name changes (e.g. "Let's hold it, 1 hr 1 mil MC, this coin is stable, support Samsung" / "... support Google" / "... GTA 7"), the shared part is hype: kind "hype" (or "mixed"), not a topic named after a template word like "stable". It is a topic only if the changing names are themselves the same subject.
 subject: the shared subject in a few English words ("" if kind is not "topic").
 on_subject: the line numbers [n] (not the token counts) of the descriptions that are about that subject.
 confidence: "high" if the descriptions state the subject explicitly, "medium" if it is a reasonable reading of them, "low" if guessing.
@@ -292,6 +293,7 @@ export class NarrativeRadar {
       th.recentCreators = new Set(inWin.map((t) => t.creator ?? t.mint)).size;
       th.totalRecent = totalRecent;
       th.share = totalRecent ? th.recentCount / totalRecent : 0;
+      th.texts = inWin.map((t) => `${t.name ?? ''} ${t.symbol ?? ''} ${t.desc ?? ''}`.toLowerCase()); // pour vérifier le lien avec l'actu
       th.mints = tokens.filter(inTheme).map((t) => t.mint).slice(-300); // pour reconnaître la même narrative d'un calcul à l'autre
 
       const s = th.tokens.map((t) => study.get(t.mint)).filter(Boolean);
@@ -350,7 +352,7 @@ export class NarrativeRadar {
     themes = themes
       .sort((a, b) => Number(b.confirmed) - Number(a.confirmed) || Number(b.concentrated) - Number(a.concentrated) || b.share - a.share)
       .slice(0, C.maxThemes);
-    for (const th of themes) delete th.sample;
+    for (const th of themes) { delete th.sample; delete th.texts; }
     return themes;
   }
 
@@ -406,7 +408,10 @@ export class NarrativeRadar {
         this.stats.webSearches = (this.stats.webSearches ?? 0) + 1;
         const { data } = await groq.searchJson({ prompt });
         const link = String(data.link ?? '').trim();
-        return { ok: data.found === true && link.length > 0, via: 'web', link: link.slice(0, 80) || null, event: String(data.event ?? '').slice(0, 300) || null, date: data.date || null, source: String(data.source ?? '').slice(0, 200) || null, model: groq.model };
+        // Contrôle sans IA : le lien doit apparaître dans une vraie part des tokens de la narrative (nom, ticker ou description).
+        const linkShare = linkCoverage(link, t.texts);
+        const ok = data.found === true && linkShare >= C.newsCheck.minLinkShare;
+        return { ok, via: 'web', link: link.slice(0, 80) || null, linkShare: Math.round(linkShare * 100), rejectedLink: data.found === true && !ok, event: cleanCite(data.event).slice(0, 300) || null, date: data.date || null, source: cleanCite(data.source).slice(0, 200) || null, model: groq.model };
       } catch (err) {
         errors.push(`${groq.model} : ${String(err.message).slice(0, 120)}`);
         if (err.status === 429 || /\b429\b/.test(err.message)) groq.pausedUntil = now + 15 * 60_000;
@@ -463,7 +468,7 @@ export class NarrativeRadar {
     const themes = await this.compute(now);
     this.stats.runs++;
     this.last = { at: new Date(now), themes };
-    if (!themes.length) return;
+    if (!themes.length) return this.#updateFond(themes, now);
 
     const at = new Date(now);
     const existing = new Map((await this.col.find({ _id: { $in: themes.map((t) => t.label) } }).toArray()).map((d) => [d._id, d]));
@@ -523,8 +528,32 @@ export class NarrativeRadar {
       recent.unshift(doc);
       await this.col.updateOne({ _id: t.label }, { $set: { lastSignalAt: at, ...(alerted ? { lastAlertAt: at } : {}) } });
     }
+    await this.#updateFond(themes, now);
+  }
+
+  // Narratives de fond (src/narratives/fond.js) : registre, mesure, vagues, alertes.
+  async #updateFond(themes, now) {
+    if (!this.fond) return;
+    try {
+      await this.fond.update(themes, now);
+    } catch (err) {
+      this.fond.stats.errors++;
+      log.warn(`Narratives de fond : ${err.message}`);
+    }
   }
 }
+
+// Part des tokens dont le texte contient le lien donné par l'IA (tous ses mots d'au moins 3 caractères, sinon le lien entier).
+function linkCoverage(link, texts = []) {
+  const l = String(link ?? '').toLowerCase().trim();
+  if (!l || !texts.length) return 0;
+  const ws = l.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3);
+  const hit = (x) => (ws.length ? ws.every((w) => x.includes(w)) : x.includes(l));
+  return texts.filter(hit).length / texts.length;
+}
+
+// Retire les références de citation de l'outil de recherche (« 【11†L5-L9】 »).
+const cleanCite = (s) => String(s ?? '').replace(/【[^】]*】/g, '').trim();
 
 // Même narrative ? Même sujet (IA), ou une grande part de tokens en commun (thème calculé ou signal enregistré).
 function sameNarrative(a, b) {
@@ -567,7 +596,8 @@ export function formatTheme(t, { alert = false, watchId = null } = {}) {
   if (m) lines.push(`💰 ${m.traded}/${m.studied} échangés · ${m.x2} ont fait ×2 · ${m.x5} ×5 · ${m.buys5m} achats sur leurs 5 premières min`);
   const v = t.validation;
   if (t.news?.length) for (const n of t.news) lines.push(`${v?.via === 'sources' ? '✅' : '📰'} Actu (nos sources) : ${esc(n.title).slice(0, 100)}${n.score != null ? ` (${Math.round(n.score)}/100)` : ''}`);
-  else if (v?.via === 'web' && v.ok) lines.push(`✅ Actu trouvée par recherche web${v.link ? ` (lien : ${esc(v.link)})` : ''} : ${esc(v.event)}${v.date ? ` (${esc(v.date)})` : ''}${v.source ? ` · ${esc(v.source)}` : ''}`);
+  else if (v?.via === 'web' && v.ok) lines.push(`✅ Actu trouvée par recherche web${v.link ? ` (lien : ${esc(v.link)}, dans ${v.linkShare ?? '?'} % des tokens)` : ''} : ${esc(v.event)}${v.date ? ` (${esc(v.date)})` : ''}${v.source ? ` · ${esc(v.source)}` : ''}`);
+  else if (v?.via === 'web' && v.rejectedLink) lines.push(`❌ Actu écartée : « ${esc(v.link)} » n'apparaît que dans ${v.linkShare} % des tokens (${esc(v.event)})`);
   else if (v?.via === 'web') lines.push(`❌ Aucune actu récente ne l'explique (recherche web)${v.event ? ` : ${esc(v.event)}` : ''}`);
   else if (v?.via === 'budget') lines.push('⏳ Actu non vérifiée : limite de recherches web du jour atteinte');
   else if (v?.via === 'error') lines.push('⏳ Actu non vérifiée : recherche web en échec, nouvel essai au prochain calcul');

@@ -33,6 +33,7 @@ import { OutcomeTracker } from './tracking/tracker.js';
 import { TokenStudy, studyConfig } from './study/token-study.js';
 import { NarrativeRadar, radarConfig } from './narratives/radar.js';
 import { NarrativeLive } from './narratives/live.js';
+import { NarrativeFond } from './narratives/fond.js';
 
 const DRY = process.argv.includes('--dry-run');
 const ONLY = process.argv.find((a) => a.startsWith('--only='))?.split('=')[1];
@@ -53,6 +54,7 @@ if (DRY) {
   await TokenStudy.ensureIndexes(db);
   await NarrativeRadar.ensureIndexes(db);
   await NarrativeLive.ensureIndexes(db);
+  await NarrativeFond.ensureIndexes(db);
 }
 
 const startedAt = Date.now();
@@ -68,6 +70,7 @@ let commands;
 let study;
 let radar;
 let live;
+let fond;
 
 if (RUN_TOKENS) {
   tokens = new TokenCollector(DRY ? new DryRunStore() : new MongoTokenStore(db));
@@ -97,6 +100,8 @@ if (RUN_TOKENS) {
     // Résumé IA des narratives : modèle à part (config/narratives.json, aiModel), donc quota Groq séparé de l'analyse des actus.
     const groq = process.env.GROQ_API_KEY && !process.argv.includes('--no-ai') ? [radarConfig.aiModel, radarConfig.aiFallbackModel].filter(Boolean).map((model) => new GroqClient({ model })) : [];
     radar = new NarrativeRadar(db, { groq });
+    // Narratives de fond : mesurées après chaque calcul du radar (alertes 👑 et 🌊 une fois Telegram branché).
+    if (radarConfig.fond?.enabled) radar.fond = fond = new NarrativeFond(db, { radar });
     radar.start();
   }
 }
@@ -173,10 +178,11 @@ if (RUN_TOKENS && RUN_NEWS && !DRY && !process.argv.includes('--no-match')) {
       tokens.on('described', (e) => live.onDescribed(e));
       await live.start();
       radar.live = live;
+      if (fond) { fond.telegram = telegram; fond.live = live; }
     }
-    commands = new TelegramCommands(db, telegram, { radar, live });
+    commands = new TelegramCommands(db, telegram, { radar, live, fond });
     await commands.start();
-    log.info('Alertes et commandes Telegram actives (/recap, /narratives, /help)');
+    log.info('Alertes et commandes Telegram actives (/recap, /narratives, /fond, /help)');
   }
 
   // Étape 6 : suivi des résultats (alertes et témoins), messages de suivi en réponse aux alertes.
@@ -202,7 +208,7 @@ if (RUN_TOKENS && RUN_NEWS && !DRY && !process.argv.includes('--no-match')) {
 }
 
 {
-  const parts = [tokens && 'tokens', news && 'actus', analyzer && 'IA', matcher && 'matching', notifier && 'Telegram', tracker && 'suivi des résultats', study && 'étude de tous les tokens', radar && 'radar de narratives', live && 'suivi en temps réel des narratives'].filter(Boolean);
+  const parts = [tokens && 'tokens', news && 'actus', analyzer && 'IA', matcher && 'matching', notifier && 'Telegram', tracker && 'suivi des résultats', study && 'étude de tous les tokens', radar && 'radar de narratives', fond && 'narratives de fond', live && 'suivi en temps réel des narratives'].filter(Boolean);
   log.notice(`track_meme démarré : ${parts.join(', ')}.` + (log.verbose ? '' : ' Seuls les problèmes et les alertes s\'affichent (--verbose ou LOG_LEVEL=info pour tout voir).'));
 }
 
