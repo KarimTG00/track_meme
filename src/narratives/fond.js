@@ -90,7 +90,7 @@ export class NarrativeFond {
         const inter = (k.mints || []).filter((m) => mints.has(m)).length;
         return inter && inter / Math.min(k.mints.length, mints.size) >= radarConfig.mergeMintOverlap;
       });
-      const validation = t.validation?.ok ? t.validation : null;
+      const validation = t.validation?.ok && t.validation.via === 'web' ? t.validation : null;
       if (e) {
         const words = { ...e.words };
         for (const w of t.words) words[w] = (words[w] ?? 0) + 1;
@@ -183,6 +183,15 @@ export class NarrativeFond {
   async #decide(entries, now) {
     const at = new Date(now);
     for (const e of entries) {
+      // Seule la recherche web de l'IA (lien contrôlé) valide une actu : les validations par nos sources sont retirées.
+      if (e.validation && e.validation.via !== 'web') {
+        e.validation = null;
+        const wasFond = e.status === 'fond';
+        if (wasFond) e.status = 'candidate';
+        await this.col.updateOne({ _id: e._id }, { $set: { validation: null, validatedAt: null, checkedAt: null, status: e.status } });
+        if (wasFond) await this.#send(`↩️ <b>${esc(e.subject)}</b> n'est plus une narrative de fond : son actu venait de nos sources (titre sans rapport). Nouvelle vérification par recherche web de l'IA.${e.wave?.watchId ? ` Suivi ${e.wave.watchId} arrêté.` : ''}`, null, { silent: true });
+        e.checkedAt = null;
+      }
       // Qualifiée mais sans actu : vérification (nos sources ou recherche web, en cache) avec ses descriptions récentes.
       if (e.qualifies && !e.validation && this.radar?.validate && (!e.checkedAt || now - e.checkedAt.getTime() > radarConfig.newsCheck.cacheHours * H)) {
         const pseudo = pseudoTheme(e);
@@ -273,7 +282,8 @@ export class NarrativeFond {
 
 // Un token fait partie de la narrative s'il contient un de ses mots principaux, ou au moins 2 de ses mots fréquents.
 export function matcher(e) {
-  const core = new Set(e.core);
+  const generic = new Set(F.genericWords);
+  const core = new Set(e.core.filter((w) => !generic.has(w)));
   const top = new Set(Object.entries(e.words).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([w]) => w));
   return (ws) => {
     let n = 0;

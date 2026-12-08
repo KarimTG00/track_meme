@@ -150,6 +150,9 @@ scripts/
 
 ## Journal des modifications
 
+### 2026-12-08
+- **Validation par recherche web de l'IA uniquement** (demande de l'utilisateur) : le quantique avait été validé 👑 par un titre BBC sans rapport (fait divers « jabbing him with keys »), rattaché par le mot « keys ». `validate()` n'utilise plus nos sources ; une narrative de fond validée par nos sources est rétrogradée (message ↩️, suivi de vague arrêté) puis revérifiée par recherche web (lien contrôlé). « keys » et « key » ajoutés à `fond.genericWords` (ignorés aussi comme mots principaux déjà enregistrés). Test (collection de test supprimée) : rétrogradation, suivi N14 arrêté, mesure sur « quantum » seul : présence 67 %, 2 vagues, 255 créateurs.
+
 ### 2026-12-07
 - **Contrôle du lien actu ↔ tokens** (cas « stable » signalé par l'utilisateur : modèle de hype « this coin is stable, support Samsung / Google / GTA 7 » validé par une actu GTA 7). L'actu de la recherche web n'est retenue que si son lien (`link`) apparaît dans au moins `newsCheck.minLinkShare` (30 %) des tokens de la dernière heure ; sinon ❌ « actu écartée ». Rejoué : « stable » n'est plus confirmée (lien « Block0 fee » dans 0 % des tokens). Références de citation « 【…】 » retirées. Consigne IA sur les modèles de hype (l'IA classe encore « stable » en sujet : seul le contrôle sans IA l'arrête).
 - **Mesure du quantique** (lecture seule) : 960 tokens, 615 créateurs en 48 h, vagues à 19,5 % (5/12 16:00), 15,8 % (6/12 07:30), 24,2 % (6/12 12:30). Copies au total comme la moyenne (×2 8,5 % contre 9,0 %), mais créées pendant une vague ≥ 15 % qui monte : 29 copies, 10,3 % ≥ ×10 (QBRO ×66 en 191 min, QRL ×48 en 150 min, QPANIC ×23 en 80 min) ; quand la vague retombe : 0 sur 62. Sur 49 h, seul le quantique a un profil de fond (présence 60 % des heures, 3 vagues) ; le reste est du vocabulaire générique.

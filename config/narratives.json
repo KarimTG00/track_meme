@@ -43,7 +43,7 @@
     "maxActive": 3
   },
   "newsCheck": {
-    "_comment": "Une narrative concentrée n'est confirmée que si une actu l'explique : d'abord nos sujets des storiesHours dernières heures (titres jugés liés par l'IA), sinon recherche web par l'IA (événement de moins de maxEventAgeDays jours). Résultat en cache cacheHours ; au plus maxSearchesPerDay recherches web (7 000 à 25 000 tokens Groq chacune).",
+    "_comment": "Une narrative concentrée n'est confirmée que si une actu l'explique, trouvée uniquement par recherche web de l'IA (nos sources ne valident plus depuis le 2026-12-08) (événement de moins de maxEventAgeDays jours). Résultat en cache cacheHours ; au plus maxSearchesPerDay recherches web (7 000 à 25 000 tokens Groq chacune).",
     "storiesHours": 48,
     "webSearch": true,
     "maxEventAgeDays": 14,
@@ -80,7 +80,7 @@
     "coreShare": 0.6,
     "coreMax": 2,
     "_core": "Mots principaux d'une narrative : présents dans au moins coreShare de ses tokens, hors genericWords ; on garde les coreMax plus répandus sur pump.fun (« quantum » plutôt que « qpanic »). Un token contenant un mot principal fait partie de la narrative ; deux narratives qui partagent un mot principal sont fusionnées.",
-    "genericWords": ["bitcoin", "btc", "ethereum", "eth", "blockchain", "wallet", "network", "protocol", "defi", "nft", "chain", "onchain", "web", "digital", "stable", "first", "world", "people", "everyone", "power"]
+    "genericWords": ["keys", "key", "bitcoin", "btc", "ethereum", "eth", "blockchain", "wallet", "network", "protocol", "defi", "nft", "chain", "onchain", "web", "digital", "stable", "first", "world", "people", "everyone", "power"]
   },
   "live": {
     "_comment": "Suivi en temps réel démarré à chaque alerte : chaque nouveau token de la narrative (au moins 2 de ses mots dans le nom, le ticker ou la description) est envoyé sur Telegram. Arrêt : /stop_N1, /stop all, ou après maxHours.",

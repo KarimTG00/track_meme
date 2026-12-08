@@ -356,15 +356,12 @@ export class NarrativeRadar {
     return themes;
   }
 
-  // Une actu explique-t-elle la narrative ? 1) nos sources (titres jugés liés par l'IA dans explain) ;
-  // 2) sinon recherche web par l'IA. Résultat en cache (collection narrative_checks) et recherches limitées par jour.
+  // Une actu explique-t-elle la narrative ? Uniquement par recherche web de l'IA, avec contrôle du lien (minLinkShare).
+  // Nos sources ne valident plus (2026-12-08) : un titre qui partage un mot (« keys » dans un fait divers de la BBC) n'est pas une preuve.
+  // Résultat en cache (collection narrative_checks) et recherches limitées par jour.
   async validate(themes, now = Date.now()) {
     const N = C.newsCheck;
     for (const t of themes) {
-      if (t.news?.length) {
-        t.validation = { ok: true, via: 'sources', event: t.news[0].title };
-        continue;
-      }
       const key = `web:${(t.explain?.subject || t.label).toLowerCase()}`;
       const cached = await this.checks.findOne({ _id: key, at: { $gte: new Date(now - N.cacheHours * 3600_000) } });
       if (cached) {

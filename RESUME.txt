@@ -40,10 +40,9 @@ Radar de narratives (le cœur actuel du projet)
   ⏳ concentrée : sur la dernière heure, au moins 8 créateurs différents et
      2 % de TOUS les nouveaux tokens pump.fun, pas en net déclin, née il y a
      moins de 3 h.
-  🔥 confirmée : concentrée ET expliquée par une actu. D'abord nos actus des
-     48 dernières heures ; sinon l'IA fait une recherche web. L'actu doit
-     porter sur la même chose précise et dater de moins de 14 jours. Sans actu,
-     la narrative n'est pas validée.
+  🔥 confirmée : concentrée ET expliquée par une actu, trouvée uniquement
+     par recherche web de l'IA. L'actu doit porter sur la même chose précise
+     et dater de moins de 14 jours. Sans actu, la narrative n'est pas validée.
 - Le radar n'alerte plus lui-même (depuis le 7/12) : il alimente les
   narratives de fond ci-dessous. Il reste visible avec /narratives.
 - L'actu trouvée par recherche web doit vraiment concerner les tokens : le mot
