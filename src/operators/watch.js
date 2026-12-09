@@ -91,6 +91,7 @@ export class OperatorWatch {
     this.executors = new Map(); // exécutants de l'opérateur suivi (abonnés) : adresse -> document
     this.followedConfigs = new Set(C.followed?.configs ?? []);
     this.followedClaimers = new Set(C.followed?.feeClaimers ?? []);
+    this.removed = { configs: new Set(), claimers: new Set() };
     this.active = new Map(); // mint -> cycle en cours
     this.seen = new Map(); // signature -> date (anti-doublon)
     this.subs = new Map(); // id de requête ou d'abonnement -> { kind, address }
@@ -112,6 +113,10 @@ export class OperatorWatch {
     const learned = await this.executorsCol.findOne({ _id: '__followed' });
     for (const x of learned?.configs ?? []) this.followedConfigs.add(x);
     for (const x of learned?.claimers ?? []) this.followedClaimers.add(x);
+    // Usines retirées avec /oublier_ (même celles de config/operators.json).
+    for (const x of learned?.removedConfigs ?? []) this.followedConfigs.delete(x);
+    for (const x of learned?.removedClaimers ?? []) this.followedClaimers.delete(x);
+    this.removed = { configs: new Set(learned?.removedConfigs ?? []), claimers: new Set(learned?.removedClaimers ?? []) };
     for (const e of await this.executorsCol.find({ lastSeenAt: { $gte: since } }).sort({ lastSeenAt: -1 }).limit(C.maxExecutors).toArray()) this.executors.set(e._id, e);
     for (const c of await this.launches.find({ status: 'active' }).toArray()) this.active.set(c._id, c);
     this.#connect();
@@ -128,6 +133,7 @@ export class OperatorWatch {
 
   // --- RPC Helius ---
   async rpc(method, params) {
+    if (!this.rpcUrl) throw new Error('HELIUS_API_KEY absent');
     for (let a = 1; a <= 4; a++) {
       try {
         this.stats.rpc++;
@@ -318,7 +324,106 @@ export class OperatorWatch {
     this.followedClaimers.add(cfg.feeClaimer);
     if (this.followedConfigs.size + this.followedClaimers.size === before) return;
     log.notice(`Usines à tokens : nouvelle config ${config} de l'opérateur suivi (frais vers ${cfg.feeClaimer})`);
-    await this.executorsCol.updateOne({ _id: '__followed' }, { $set: { configs: [...this.followedConfigs], claimers: [...this.followedClaimers] } }, { upsert: true });
+    await this.#saveFollowed();
+  }
+
+  async #saveFollowed() {
+    await this.executorsCol.updateOne({ _id: '__followed' }, { $set: {
+      configs: [...this.followedConfigs], claimers: [...this.followedClaimers],
+      removedConfigs: [...this.removed.configs], removedClaimers: [...this.removed.claimers],
+    } }, { upsert: true });
+  }
+
+  // --- Usines : liste et choix de celles qui envoient des alertes (/usines, /suivre_, /oublier_) ---
+  // Code court d'une usine (commande Telegram) : 8 premiers caractères de sa config, en minuscules.
+  static code(config) { return config.slice(0, 8).toLowerCase(); }
+
+  isFollowed(config, feeClaimer) {
+    return this.followedConfigs.has(config) || (feeClaimer != null && this.followedClaimers.has(feeClaimer));
+  }
+
+  // Usines qui ont au moins un cycle en cours, avec leur historique sur 24 h.
+  async factories(now = Date.now()) {
+    const groups = new Map();
+    for (const c of this.active.values()) {
+      const g = groups.get(c.config) ?? { config: c.config, code: OperatorWatch.code(c.config), feeClaimer: c.feeClaimer, thresholdSol: c.thresholdSol, cycles: [] };
+      g.cycles.push(c);
+      groups.set(c.config, g);
+    }
+    if (!groups.size) return [];
+    const docs = await this.launches.find(
+      { config: { $in: [...groups.keys()] }, createdAt: { $gte: new Date(now - 86400_000) } },
+      { projection: { config: 1, status: 1, durationMin: 1, cutReason: 1 } },
+    ).toArray();
+    for (const g of groups.values()) {
+      const mine = docs.filter((d) => d.config === g.config);
+      const cuts = mine.filter((d) => d.status === 'cut' && d.cutReason && !d.cutReason.startsWith('plus de'));
+      g.launches24h = mine.length;
+      g.cuts24h = cuts.length;
+      g.medianMin = median(cuts.map((d) => d.durationMin));
+      g.minMin = cuts.length ? Math.min(...cuts.map((d) => d.durationMin)) : null;
+      g.followed = this.isFollowed(g.config, g.feeClaimer);
+      g.cycles.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    }
+    return [...groups.values()].sort((a, b) => b.followed - a.followed || b.cycles.length - a.cycles.length || b.launches24h - a.launches24h);
+  }
+
+  // Retrouve la config d'une usine d'après son code (configs vues ou cycles en cours).
+  #findConfig(code) {
+    const want = String(code ?? '').trim().toLowerCase();
+    if (!want) return { error: 'code manquant' };
+    const all = new Set([...this.configs.keys(), ...[...this.active.values()].map((c) => c.config), ...this.followedConfigs]);
+    const found = [...all].filter((a) => OperatorWatch.code(a) === want || a.toLowerCase() === want);
+    if (!found.length) return { error: `aucune usine « ${want} » vue depuis le démarrage` };
+    if (found.length > 1) return { error: `code « ${want} » ambigu (${found.length} usines)` };
+    return { config: found[0] };
+  }
+
+  // Active les alertes d'une usine : ses prochains lancements et ses cycles en cours (alerte puis suivi ⏱️ et coupure 🔴).
+  async followFactory(code, now = Date.now()) {
+    const { config, error } = this.#findConfig(code);
+    if (error) return { error };
+    const cycles = [...this.active.values()].filter((c) => c.config === config);
+    const feeClaimer = this.configs.get(config)?.cfg?.feeClaimer ?? cycles[0]?.feeClaimer ?? null;
+    const already = this.isFollowed(config, feeClaimer);
+    this.followedConfigs.add(config);
+    this.removed.configs.delete(config);
+    if (feeClaimer) { this.followedClaimers.add(feeClaimer); this.removed.claimers.delete(feeClaimer); }
+    await this.#saveFollowed();
+    const started = [];
+    for (const c of cycles.filter((x) => !x.followed)) {
+      c.followed = true;
+      if (!c.symbol) Object.assign(c, await this.#metadata(c._id).then((m) => ({ name: c.name ?? m.name, symbol: m.symbol })));
+      await this.#noteExecutor(c.creator, now);
+      if (this.telegram) {
+        const m = await this.telegram.sendMessage(formatLaunch(c, await this.history(7, now, true, config), now, { joined: true })).catch((e) => { log.warn(`Usines à tokens : alerte non envoyée (${e.message})`); return null; });
+        c.messageId = m?.message_id ?? null;
+      }
+      c.lastMessageAt = new Date(now);
+      await this.launches.updateOne({ _id: c._id }, { $set: { followed: true, followedAt: new Date(now), messageId: c.messageId, lastMessageAt: c.lastMessageAt, name: c.name, symbol: c.symbol } });
+      started.push(c);
+    }
+    log.notice(`Usines à tokens : alertes activées pour l'usine ${config} (${started.length} cycle(s) en cours suivis)`);
+    return { config, feeClaimer, already, started };
+  }
+
+  // Coupe les alertes d'une usine (ses cycles restent enregistrés en silence).
+  async unfollowFactory(code) {
+    const { config, error } = this.#findConfig(code);
+    if (error) return { error };
+    const feeClaimer = this.configs.get(config)?.cfg?.feeClaimer ?? [...this.active.values()].find((c) => c.config === config)?.feeClaimer ?? null;
+    const was = this.isFollowed(config, feeClaimer);
+    this.followedConfigs.delete(config);
+    this.removed.configs.add(config);
+    if (feeClaimer) { this.followedClaimers.delete(feeClaimer); this.removed.claimers.add(feeClaimer); }
+    // Ses exécutants ne rendent plus ses lancements « suivis ».
+    const creators = new Set(await this.launches.distinct('creator', { config }));
+    for (const a of creators) this.executors.delete(a);
+    let stopped = 0;
+    for (const c of this.active.values()) if (c.config === config && c.followed) { c.followed = false; stopped++; await this.launches.updateOne({ _id: c._id }, { $set: { followed: false } }); }
+    await this.#saveFollowed();
+    log.notice(`Usines à tokens : alertes coupées pour l'usine ${config}`);
+    return { config, was, stopped };
   }
 
   async #noteExecutor(address, now) {
@@ -447,8 +552,8 @@ export class OperatorWatch {
   }
 
   // Statistiques des cycles terminés (coupés par l'opérateur) sur les derniers jours.
-  async history(days = 7, now = Date.now(), followed = true) {
-    const docs = await this.launches.find({ followed, status: 'cut', cutReason: { $ne: null }, createdAt: { $gte: new Date(now - days * 86400_000) } }, { projection: { series: 0 } }).toArray();
+  async history(days = 7, now = Date.now(), followed = true, config = null) {
+    const docs = await this.launches.find({ ...(config ? { config } : { followed }), status: 'cut', cutReason: { $ne: null }, createdAt: { $gte: new Date(now - days * 86400_000) } }, { projection: { series: 0 } }).toArray();
     const real = docs.filter((d) => !String(d.cutReason).startsWith('plus de'));
     return {
       n: real.length,
@@ -480,11 +585,12 @@ const links = (mint) => `<a href="https://dexscreener.com/solana/${mint}">DexScr
 const title = (c) => `${c.symbol ? `$${esc(c.symbol)}` : 'token'}${c.name ? ` · ${esc(c.name).slice(0, 40)}` : ''}`;
 const histLine = (s) => (s.n ? `📊 ${s.n} cycle(s) sur 7 j : coupure médiane ${fmtMin(s.medianMin)}, la plus rapide ${fmtMin(s.minMin)} · pic médian ${fx(s.medianPeak)} · SOL dans le pool à la coupure (médiane) ${sol(s.medianCutSol)}` : '📊 Pas encore de cycle enregistré. Historique du 8/12 (36 cycles) : coupure médiane 21 min, la plus rapide 8,5 min, 6 coupures avant 14 min.');
 
-export function formatLaunch(c, s, now = Date.now()) {
+export function formatLaunch(c, s, now = Date.now(), { joined = false } = {}) {
   const lag = Math.round((now - new Date(c.createdAt).getTime()) / 1000);
+  const age = lag < 120 ? `${lag} s` : `${Math.round(lag / 60)} min`;
   return [
-    `🏭 <b>Usine à tokens : nouveau lancement</b> ${title(c)}`,
-    `Créé il y a ${lag} s sur la courbe Meteora · achat du créateur <b>${c.creatorBuySol.toFixed(2)} SOL</b> sur ${c.thresholdSol} (${Math.round((c.creatorBuySol / c.thresholdSol) * 100)} % de la courbe)`,
+    joined ? `🏭 <b>Usine à tokens : suivi lancé</b> ${title(c)} (cycle en cours, usine <code>${OperatorWatch.code(c.config)}</code>)` : `🏭 <b>Usine à tokens : nouveau lancement</b> ${title(c)}`,
+    `Créé il y a ${age} sur la courbe Meteora · achat du créateur <b>${c.creatorBuySol.toFixed(2)} SOL</b> sur ${c.thresholdSol} (${Math.round((c.creatorBuySol / c.thresholdSol) * 100)} % de la courbe)`,
     `Courbe : ${c.curveSharePct} % de l'offre en vente · ${c.creatorLiquidityPct} % de la liquidité au créateur`,
     `Exécutant <code>${esc(c.creator)}</code>${c.newExecutor ? ' 🆕 <b>nouvel exécutant</b>' : ''}`,
     `<code>${esc(c._id)}</code>`,
@@ -508,14 +614,14 @@ export function formatCut(c, s) {
 }
 
 export function formatOperators(snap, now = Date.now()) {
-  const lines = [`🏭 <b>Usines à tokens</b> · WebSocket ${snap.connected ? '🟢' : '🔴'} · créations Meteora vues ${snap.stats.creations}, usines ${snap.stats.matched}, dont opérateur suivi ${snap.stats.followed}`];
+  const lines = [`🏭 <b>Usines à tokens</b> · WebSocket ${snap.connected ? '🟢' : '🔴'} · créations Meteora vues ${snap.stats.creations}, usines ${snap.stats.matched}, dont suivies ${snap.stats.followed} · /usines pour choisir`];
   lines.push(snap.active.length ? `\n<b>En cours (${snap.active.length})</b>` : '\nAucun cycle en cours.');
   for (const c of snap.active) {
     const age = (now - new Date(c.createdAt).getTime()) / 60000;
     lines.push(`• ${title(c)} · ${age.toFixed(0)} min · ${fx(c.lastPrice / c.entryPrice)} (pic ${fx(c.peakX)}) · ${sol(c.poolSol)}\n<code>${esc(c._id)}</code>`);
   }
   const h = (label, s) => (s.n ? `${label} : ${s.n} cycle(s), coupure médiane ${fmtMin(s.medianMin)} (min ${fmtMin(s.minMin)}), pic médian ${fx(s.medianPeak)}, SOL à la coupure ${sol(s.medianCutSol)}` : `${label} : aucun cycle terminé`);
-  lines.push('', '<b>Opérateur suivi (zMEMO)</b>', h('24 h', snap.day), h('7 j', snap.week));
+  lines.push('', '<b>Usines suivies</b> (alertes)', h('24 h', snap.day), h('7 j', snap.week));
   lines.push('', `<b>Autres usines</b> (sans alerte) : ${snap.othersActive} en cours · ${h('24 h', snap.others)}`);
   if (snap.recent.length) {
     lines.push('', '<b>Derniers cycles</b>');
@@ -526,4 +632,20 @@ export function formatOperators(snap, now = Date.now()) {
     for (const e of snap.executors) lines.push(`• <code>${esc(e._id)}</code> · ${e.launches} lancement(s), vu il y a ${Math.round((now - new Date(e.lastSeenAt).getTime()) / 60000)} min`);
   }
   return lines.join('\n');
+}
+
+export function formatFactories(list, now = Date.now(), max = 15) {
+  if (!list.length) return ['🏭 <b>Usines actives</b> : aucun cycle en cours en ce moment.'];
+  const n = list.reduce((a, g) => a + g.cycles.length, 0);
+  const blocks = [`🏭 <b>Usines actives</b> : ${list.length} usine(s), ${n} cycle(s) en cours${list.length > max ? ` (les ${max} premières)` : ''}\n✅ = alertes actives`];
+  for (const g of list.slice(0, max)) {
+    const cyc = g.cycles.slice(0, 3).map((c) => `${c.symbol ? `$${esc(c.symbol)}` : `<code>${esc(c._id.slice(0, 6))}</code>`} ${((now - new Date(c.createdAt).getTime()) / 60000).toFixed(0)} min ${fx(c.lastPrice / c.entryPrice)}`).join(' · ');
+    const hist = g.cuts24h ? `coupure médiane ${fmtMin(g.medianMin)}, la plus rapide ${fmtMin(g.minMin)}` : 'aucune coupure vue';
+    blocks.push([
+      `${g.followed ? '✅' : '▫️'} <b>${g.code}</b> · courbe ${g.thresholdSol} SOL · ${g.cycles.length} en cours : ${cyc}${g.cycles.length > 3 ? ' …' : ''}`,
+      `24 h : ${g.launches24h} lancement(s), ${hist}`,
+      g.followed ? `/oublier_${g.code}` : `/suivre_${g.code}`,
+    ].join('\n'));
+  }
+  return blocks;
 }

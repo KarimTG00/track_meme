@@ -7,7 +7,7 @@ import { multiple } from '../tracking/tracker.js';
 import { formatTheme } from '../narratives/radar.js';
 import { formatWatches } from '../narratives/live.js';
 import { formatFond } from '../narratives/fond.js';
-import { formatOperators } from '../operators/watch.js';
+import { formatOperators, formatFactories } from '../operators/watch.js';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -73,6 +73,7 @@ const HELP = [
   '/suivis : suivis en temps réel en cours (nouveaux tokens d\'une narrative alertée)',
   '/stop_N3 ou /stop N3 : arrêter le suivi N3 · /stop all : tout arrêter',
   '/operateur : usines à tokens Meteora (cycles en cours, heure de coupure médiane, exécutants suivis)',
+  '/usines : usines qui ont un cycle en cours maintenant ; /suivre_code pour recevoir ses alertes, /oublier_code pour les couper',
   '/help : cette aide',
 ].join('\n');
 
@@ -114,6 +115,7 @@ export class TelegramCommands {
       { command: 'suivis', description: 'Suivis en temps réel en cours' },
       { command: 'stop', description: 'Arrêter un suivi : /stop N3 ou /stop all' },
       { command: 'operateur', description: 'Usines à tokens Meteora : cycles et coupures' },
+      { command: 'usines', description: 'Usines avec un cycle en cours, à suivre au choix' },
       { command: 'help', description: 'Aide' },
     ]).catch((e) => log.warn(`Telegram : menu des commandes non enregistré (${e.message})`));
     this.#loop();
@@ -186,6 +188,25 @@ export class TelegramCommands {
         this.stats.commands++;
         const html = this.operators ? formatOperators(await this.operators.snapshot()) : 'Observation des usines à tokens désactivée.';
         for (const part of splitBlocks(html.split('\n\n'))) await this.telegram.sendMessage(part, { silent: true });
+      } else if (name === '/usines') {
+        this.stats.commands++;
+        const parts = this.operators ? formatFactories(await this.operators.factories()) : ['Observation des usines à tokens désactivée.'];
+        for (const part of splitBlocks(parts)) await this.telegram.sendMessage(part, { silent: true });
+      } else if (name === '/suivre' || name.startsWith('/suivre_') || name === '/oublier' || name.startsWith('/oublier_')) {
+        this.stats.commands++;
+        const follow = name.startsWith('/suivre');
+        const code = name.includes('_') ? name.slice(name.indexOf('_') + 1) : arg;
+        if (!this.operators) {
+          await this.telegram.sendMessage('Observation des usines à tokens désactivée.', { silent: true });
+        } else if (!code) {
+          await this.telegram.sendMessage(`Préciser l'usine : ${follow ? '/suivre_code' : '/oublier_code'} (codes dans /usines).`, { silent: true });
+        } else if (follow) {
+          const r = await this.operators.followFactory(code);
+          await this.telegram.sendMessage(r.error ? `❌ ${r.error}. /usines pour la liste.` : `✅ Alertes ${r.already ? 'déjà actives' : 'activées'} pour l'usine <b>${code}</b> : ${r.started.length ? `${r.started.length} cycle(s) en cours suivi(s) (alerte ci-dessus, puis ⏱️ et 🔴)` : 'aucun nouveau cycle en cours à suivre'} ; ses prochains lancements seront alertés. /oublier_${code} pour arrêter.`, { silent: true });
+        } else {
+          const r = await this.operators.unfollowFactory(code);
+          await this.telegram.sendMessage(r.error ? `❌ ${r.error}. /usines pour la liste.` : `⏹️ Alertes ${r.was ? 'coupées' : 'déjà inactives'} pour l'usine <b>${code}</b>${r.stopped ? ` (${r.stopped} cycle(s) en cours passés en silence)` : ''}. Ses cycles restent enregistrés.`, { silent: true });
+        }
       } else if (name === '/help' || name === '/start') {
         this.stats.commands++;
         await this.telegram.sendMessage(HELP, { silent: true });

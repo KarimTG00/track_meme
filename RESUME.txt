@@ -96,6 +96,8 @@ Usines à tokens Meteora (depuis le 9/12)
 - Plusieurs groupes font la même chose (environ 35 lancements par heure).
   Seul l'opérateur de zMEMO déclenche des alertes ; les autres sont
   enregistrés en silence pour les statistiques.
+- /usines montre les usines qui ont un cycle en cours ; /suivre_code active
+  les alertes d'une usine (cycles en cours compris), /oublier_code les coupe.
 
 2. LA STRATÉGIE
 ---------------
