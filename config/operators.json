@@ -1,0 +1,28 @@
+{
+  "_comment": "Observation des « usines à tokens » sur Meteora DBC : un opérateur crée un token avec une toute petite courbe, achète lui-même presque toute la courbe dans le bloc de création, récupère 89 % de la liquidité à la migration, puis vend et retire la liquidité ~20 min plus tard. Le bot alerte et enregistre chaque cycle (operator_launches) pour mesurer quand il coupe. Il n'achète rien.",
+  "enabled": true,
+  "fingerprint": {
+    "_comment": "Empreinte lue dans la config de la courbe (une lecture par config, gardée en cache) puis dans le pool 1 s après la création (seconde lecture 3 s plus tard si l'achat du créateur n'y est pas encore).",
+    "minThresholdSol": 5,
+    "maxThresholdSol": 15,
+    "maxCurveShare": 0.15,
+    "minCreatorLiquidityPct": 80,
+    "minCreatorBuyShare": 0.5,
+    "checkPoolAfterSec": 1
+  },
+  "followed": {
+    "_comment": "Opérateur suivi avec alertes Telegram (celui de zMEMO, choisi par l'utilisateur le 2026-12-09) : config de courbe ou bénéficiaire des frais / tokens restants connus. Une nouvelle config d'un exécutant suivi est apprise automatiquement. Les autres usines sont enregistrées en silence (statistiques dans /operateur).",
+    "configs": ["5Hobdq6FgNoaAtANkL22UH8JgKggM435NZkiv83L3Prv"],
+    "feeClaimers": ["HMfHcRJkzeSTr8BdABv6xwNxE9LWbDMm5eG1Wi82UfGC"]
+  },
+  "follow": {
+    "_comment": "Relevé du prix toutes les pollSec secondes ; message de suivi toutes les messageEveryMin minutes en réponse à l'alerte ; ⚠️ dès riskMin minutes (coupure la plus rapide observée : 8,5 min).",
+    "pollSec": 30,
+    "messageEveryMin": 3,
+    "riskMin": 8,
+    "maxCycleMin": 180,
+    "deadLiquidityRatio": 0.15
+  },
+  "executorDays": 7,
+  "maxExecutors": 8
+}

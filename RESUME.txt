@@ -84,6 +84,19 @@ Mis en pause
 - Pour la relancer : "enabled": true dans la section ai de config/scoring.json.
 
 
+Usines à tokens Meteora (depuis le 9/12)
+- Un opérateur lance un token toutes les ~20 min sur la courbe Meteora : il
+  achète presque toute la courbe dans la première seconde, fait du faux volume
+  avec ~100 portefeuilles, puis vend et retire la liquidité (coupure médiane
+  21 min, parfois 8 min). Le rejeu montre qu'acheter derrière lui ne rapporte
+  rien en moyenne.
+- Le bot le repère à son empreinte, quelle que soit l'adresse (alerte 🏭 en
+  3 à 7 s), suit le prix toutes les 30 s et enregistre chaque coupure 🔴, pour
+  voir si un signal annonce la coupure. Commande : /operateur
+- Plusieurs groupes font la même chose (environ 35 lancements par heure).
+  Seul l'opérateur de zMEMO déclenche des alertes ; les autres sont
+  enregistrés en silence pour les statistiques.
+
 2. LA STRATÉGIE
 ---------------
 

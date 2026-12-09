@@ -33,6 +33,7 @@ Repérer les actus chaudes, les faire analyser par une IA (score et tickers prob
 | 6 | Suivi des résultats | 🟡 actif sur Railway ; bilan avec `npm run results` |
 | 6 bis | Étude de tous les nouveaux tokens (×2 à ×1000, caractéristiques) | 🟡 actif sur Railway ; rapport `npm run study` après 24 h de données |
 | 6 ter | Radar de narratives (thèmes qui accélèrent sur pump.fun) | 🟡 2026-12-07 : **narratives de fond** (👑 registre, classement, détrônement ; 🌊 vagues suivies en temps réel, pause au déclin) alimentées par le radar (🌱 / ⏳ / 🔥, sans alerte propre) ; à observer (`/fond`, seuils section `fond`) |
+| 6 quater | Observation des usines à tokens Meteora (`src/operators/watch.js`) | 🟡 2026-12-09 : détection par empreinte, suivi et coupures enregistrés (`operator_launches`), `/operateur` ; à observer 1 à 2 semaines pour savoir s'il existe un signal de coupure |
 | 7 | Test sans argent (2 à 4 semaines) | ⏳ à faire |
 | 8 | Hébergement, X et autres sources | 🟡 **hébergé sur Railway** depuis le 5 décembre (service `track_meme`, déployé depuis GitHub) ; X et autres sources plus tard |
 
@@ -61,6 +62,11 @@ Repérer les actus chaudes, les faire analyser par une IA (score et tickers prob
 - [ ] Vérifier la recherche web avec la consigne resserrée (l'actu doit porter sur la même chose précise, champ `link`) : non revérifiée le 2026-12-06, quota Groq épuisé par les tests
 - [ ] Quota Groq : explications + recherches web partagent les 200 000 tokens/jour par modèle ; baisser `newsCheck.maxSearchesPerDay` si des 429 reviennent
 - [ ] Après quelques jours : `npm run narratives:results` (groupes 🔥 confirmées / ⏳ concentrées sans actu) pour voir si l'actu améliore vraiment le résultat
+
+### Usines à tokens : à surveiller
+- [ ] Après 1 à 2 semaines : regarder dans `operator_launches` si la coupure suit un seuil (SOL dans le pool, durée, pic). Sinon, s'en tenir à l'écart
+- [ ] Vérifier que les alertes 🏭 n'attrapent pas d'autres plateformes (empreinte : `config/operators.json`, section `fingerprint`)
+- [ ] Quota Helius : ~1 à 2 notifications/s sur le WebSocket, quelques requêtes par création et par cycle suivi
 
 ### Plus tard
 - [ ] Étape 5 (optionnel) : résumé périodique automatique, autres commandes (`/status`, `/top`). `/recap` existe déjà
@@ -129,12 +135,14 @@ src/
   telegram/commands.js       commandes /recap [heures], /narratives et /help (getUpdates, chat autorisé seulement)
   tracking/tracker.js        étape 6 : suivi du market cap des alertes et des témoins (collection tracking), réponses Telegram à +1 h et +6 h
   study/token-study.js       étude de TOUS les nouveaux tokens pump.fun (collection token_study) : multiples, holders, instantanés
+  operators/watch.js         usines à tokens Meteora DBC : détection par empreinte (WebSocket Helius), suivi des cycles, coupures, /operateur
   narratives/radar.js        radar de narratives : mots des noms de tokens qui accélèrent (créateurs distincts, argent qui suit, actus liées), alertes, collection narratives
 config/
   sources.json               sources d'actus et fréquences d'interrogation (modifiable)
   scoring.json               seuils de regroupement et barème des scores (modifiable)
   matching.json              seuils du matching, de la sécurité, du score final, des alertes et de l'envoi Telegram (modifiable)
   study.json                 fréquence des relevés, paliers, instantanés et durée de conservation de l'étude des tokens
+  operators.json             empreinte des usines à tokens, fréquence du suivi, zone de risque
   narratives.json            fenêtres, seuils, mots ignorés et alertes du radar de narratives
 scripts/
   test-sources.js            test de toutes les sources (npm run test:sources)
@@ -149,6 +157,12 @@ scripts/
 ```
 
 ## Journal des modifications
+
+### 2026-12-09
+- **Analyse d'un opérateur Meteora** (demande de l'utilisateur, lecture seule, scripts dans le scratchpad) : `BmPaFp…koh` (exécutant du 8/12) lance un token toutes les ~20 min sur la courbe Meteora DBC (config `5Hobdq…` : 11 SOL, 9 % de l'offre en vente, 89 % de la liquidité au créateur, 900 M de tokens restants pour `HMfHcR…`), achète 10,45 SOL dans le bloc de création, distribue le token à 101 portefeuilles qui font du volume, puis vend et retire la liquidité. 36 cycles le 8/12 : coupure médiane 21 min (8,5 à 51 min), environ 94 SOL de gain sur la liquidité. Exécutants successifs depuis le 27/11 (`7KSSDj`, `9rFByn`, `577u6W`, `wbn8ic`, `AWYFUri`, `BmPaFp`, puis `2FUeCW` le 9/12), reliés par des portefeuilles relais à une seule transaction.
+- **Rejeu acheteur** (entrée 5 à 120 s après la création, objectifs ×1,15 à ×2, sortie forcée 10 à 20 min, glissement sur un pool de 11 SOL, frais) : environ ±3 % par cycle, 5 à 14 pertes totales sur 36. Conclusion partagée avec l'utilisateur : pas d'avantage pour l'acheteur sans signal de coupure.
+- **Observation des usines à tokens** (demande de l'utilisateur : filtre + observation) : `src/operators/watch.js`, `config/operators.json`, `/operateur`, collections `operator_launches` et `operator_executors`. Le « filtre » est déjà assuré : le radar ne lit que pump.fun. Tests : 36/36 créations reconnues et 35/35 coupures retrouvées sur l'historique (durées identiques au rejeu) ; écoute réelle de 4 min : 2 créations DBC, 1 retenue (vrai lancement $GLITCH par le nouvel exécutant `2FUeCW…`, alerte 7 s après la création), aucune autre plateforme retenue.
+- **Plusieurs usines, alertes limitées à l'opérateur de zMEMO** (choix de l'utilisateur) : écoute réelle de 30 min = 17 lancements par une dizaine de configs différentes (bénéficiaires et financeurs distincts, aucun lien direct trouvé avec zMEMO ; seul $GLITCH vient de lui, config `5Hobdq…`, nouvel exécutant `2FUeCW…`), 10 coupures dont 4 en moins de 3 min. Section `followed` de `config/operators.json` (configs et bénéficiaires ; nouvelle config d'un exécutant suivi apprise, document `__followed` d'`operator_executors`). Autres usines enregistrées en silence (`followed: false`, suivi en lot sans message). Seuil minimal de courbe 5 SOL (une config à 0,00009 SOL était retenue).
 
 ### 2026-12-08
 - **Validation par recherche web de l'IA uniquement** (demande de l'utilisateur) : le quantique avait été validé 👑 par un titre BBC sans rapport (fait divers « jabbing him with keys »), rattaché par le mot « keys ». `validate()` n'utilise plus nos sources ; une narrative de fond validée par nos sources est rétrogradée (message ↩️, suivi de vague arrêté) puis revérifiée par recherche web (lien contrôlé). « keys » et « key » ajoutés à `fond.genericWords` (ignorés aussi comme mots principaux déjà enregistrés). Test (collection de test supprimée) : rétrogradation, suivi N14 arrêté, mesure sur « quantum » seul : présence 67 %, 2 vagues, 255 créateurs.

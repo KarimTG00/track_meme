@@ -8,7 +8,8 @@
 //           --no-telegram (alertes enregistrées mais pas envoyées),
 //           --verbose (affiche tous les logs : stats chaque minute, sujets, tokens liés ; sinon problèmes seulement),
 //           --no-study (désactive l'étude de tous les nouveaux tokens),
-//           --no-narratives (désactive le radar de narratives)
+//           --no-narratives (désactive le radar de narratives),
+//           --no-operators (désactive l'observation des usines à tokens Meteora)
 import { config } from './config.js';
 import { log } from './lib/logger.js';
 import { connectMongo, closeMongo } from './db/mongo.js';
@@ -34,6 +35,7 @@ import { TokenStudy, studyConfig } from './study/token-study.js';
 import { NarrativeRadar, radarConfig } from './narratives/radar.js';
 import { NarrativeLive } from './narratives/live.js';
 import { NarrativeFond } from './narratives/fond.js';
+import { OperatorWatch, operatorsConfig } from './operators/watch.js';
 
 const DRY = process.argv.includes('--dry-run');
 const ONLY = process.argv.find((a) => a.startsWith('--only='))?.split('=')[1];
@@ -55,6 +57,7 @@ if (DRY) {
   await NarrativeRadar.ensureIndexes(db);
   await NarrativeLive.ensureIndexes(db);
   await NarrativeFond.ensureIndexes(db);
+  await OperatorWatch.ensureIndexes(db);
 }
 
 const startedAt = Date.now();
@@ -71,6 +74,11 @@ let study;
 let radar;
 let live;
 let fond;
+let operators;
+let telegram = null;
+
+// Usines à tokens (Meteora DBC) : alertes et suivi des cycles, Telegram branché plus bas s'il est configuré.
+if (!DRY && operatorsConfig.enabled && !process.argv.includes('--no-operators')) operators = new OperatorWatch(db);
 
 if (RUN_TOKENS) {
   tokens = new TokenCollector(DRY ? new DryRunStore() : new MongoTokenStore(db));
@@ -160,7 +168,6 @@ if (RUN_TOKENS && RUN_NEWS && !DRY && !process.argv.includes('--no-match')) {
   if (analyzer) analyzer.onHot = (story) => matcher.refreshSoon(story);
 
   // Étape 5 : envoi des alertes sur Telegram.
-  let telegram = null;
   if (process.argv.includes('--no-telegram')) {
     log.info('Envoi Telegram désactivé (--no-telegram) : les alertes restent en attente dans la collection alerts');
   } else if (!process.env.TELEGRAM_BOT_TOKEN || !process.env.TELEGRAM_CHAT_ID) {
@@ -180,9 +187,10 @@ if (RUN_TOKENS && RUN_NEWS && !DRY && !process.argv.includes('--no-match')) {
       radar.live = live;
       if (fond) { fond.telegram = telegram; fond.live = live; }
     }
-    commands = new TelegramCommands(db, telegram, { radar, live, fond });
+    if (operators) operators.telegram = telegram;
+    commands = new TelegramCommands(db, telegram, { radar, live, fond, operators });
     await commands.start();
-    log.info('Alertes et commandes Telegram actives (/recap, /narratives, /fond, /help)');
+    log.info('Alertes et commandes Telegram actives (/recap, /narratives, /fond, /operateur, /help)');
   }
 
   // Étape 6 : suivi des résultats (alertes et témoins), messages de suivi en réponse aux alertes.
@@ -207,8 +215,10 @@ if (RUN_TOKENS && RUN_NEWS && !DRY && !process.argv.includes('--no-match')) {
   }, config.statsIntervalMs));
 }
 
+await operators?.start();
+
 {
-  const parts = [tokens && 'tokens', news && 'actus', analyzer && 'IA', matcher && 'matching', notifier && 'Telegram', tracker && 'suivi des résultats', study && 'étude de tous les tokens', radar && 'radar de narratives', fond && 'narratives de fond', live && 'suivi en temps réel des narratives'].filter(Boolean);
+  const parts = [tokens && 'tokens', news && 'actus', analyzer && 'IA', matcher && 'matching', notifier && 'Telegram', tracker && 'suivi des résultats', study && 'étude de tous les tokens', radar && 'radar de narratives', fond && 'narratives de fond', live && 'suivi en temps réel des narratives', operators && 'usines à tokens Meteora'].filter(Boolean);
   log.notice(`track_meme démarré : ${parts.join(', ')}.` + (log.verbose ? '' : ' Seuls les problèmes et les alertes s\'affichent (--verbose ou LOG_LEVEL=info pour tout voir).'));
 }
 
@@ -228,6 +238,7 @@ async function shutdown(signal) {
   study?.stop();
   radar?.stop();
   live?.stop();
+  operators?.stop();
   // Laisse quelques secondes aux écritures en cours.
   await new Promise((r) => setTimeout(r, 2000));
   if (!DRY) await closeMongo();

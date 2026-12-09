@@ -7,6 +7,7 @@ import { multiple } from '../tracking/tracker.js';
 import { formatTheme } from '../narratives/radar.js';
 import { formatWatches } from '../narratives/live.js';
 import { formatFond } from '../narratives/fond.js';
+import { formatOperators } from '../operators/watch.js';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -71,6 +72,7 @@ const HELP = [
   '/fond : narratives de fond 👑 (restent d\'actualité, relancent des vagues) et candidates, avec ce qui leur manque',
   '/suivis : suivis en temps réel en cours (nouveaux tokens d\'une narrative alertée)',
   '/stop_N3 ou /stop N3 : arrêter le suivi N3 · /stop all : tout arrêter',
+  '/operateur : usines à tokens Meteora (cycles en cours, heure de coupure médiane, exécutants suivis)',
   '/help : cette aide',
 ].join('\n');
 
@@ -91,12 +93,13 @@ function splitBlocks(blocks) {
 }
 
 export class TelegramCommands {
-  constructor(db, telegram, { radar = null, live = null, fond = null } = {}) {
+  constructor(db, telegram, { radar = null, live = null, fond = null, operators = null } = {}) {
     this.tracking = db.collection('tracking');
     this.candidates = db.collection('candidates');
     this.radar = radar;
     this.live = live;
     this.fond = fond;
+    this.operators = operators;
     this.telegram = telegram;
     this.stopped = false;
     this.offset = 0;
@@ -110,6 +113,7 @@ export class TelegramCommands {
       { command: 'fond', description: 'Narratives de fond et vagues en cours' },
       { command: 'suivis', description: 'Suivis en temps réel en cours' },
       { command: 'stop', description: 'Arrêter un suivi : /stop N3 ou /stop all' },
+      { command: 'operateur', description: 'Usines à tokens Meteora : cycles et coupures' },
       { command: 'help', description: 'Aide' },
     ]).catch((e) => log.warn(`Telegram : menu des commandes non enregistré (${e.message})`));
     this.#loop();
@@ -178,6 +182,10 @@ export class TelegramCommands {
           const stopped = await this.live.stopWatch(id === 'ALL' ? 'all' : id);
           await this.telegram.sendMessage(stopped.length ? `⏹️ Suivi arrêté : ${stopped.join(', ')}` : `Aucun suivi actif « ${id} ». /suivis pour la liste.`, { silent: true });
         }
+      } else if (name === '/operateur' || name === '/operateurs') {
+        this.stats.commands++;
+        const html = this.operators ? formatOperators(await this.operators.snapshot()) : 'Observation des usines à tokens désactivée.';
+        for (const part of splitBlocks(html.split('\n\n'))) await this.telegram.sendMessage(part, { silent: true });
       } else if (name === '/help' || name === '/start') {
         this.stats.commands++;
         await this.telegram.sendMessage(HELP, { silent: true });
