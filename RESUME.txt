@@ -97,7 +97,8 @@ Usines à tokens Meteora (depuis le 9/12)
   Seul l'opérateur de zMEMO déclenche des alertes ; les autres sont
   enregistrés en silence pour les statistiques.
 - /usines montre les usines qui ont un cycle en cours ; /suivre_code active
-  les alertes d'une usine (cycles en cours compris), /oublier_code les coupe.
+  les alertes pour les prochains tokens d'une usine, /oublier_code les coupe.
+  Les tokens sont désignés par leur adresse.
 
 2. LA STRATÉGIE
 ---------------

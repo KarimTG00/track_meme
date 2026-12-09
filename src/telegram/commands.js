@@ -202,7 +202,7 @@ export class TelegramCommands {
           await this.telegram.sendMessage(`Préciser l'usine : ${follow ? '/suivre_code' : '/oublier_code'} (codes dans /usines).`, { silent: true });
         } else if (follow) {
           const r = await this.operators.followFactory(code);
-          await this.telegram.sendMessage(r.error ? `❌ ${r.error}. /usines pour la liste.` : `✅ Alertes ${r.already ? 'déjà actives' : 'activées'} pour l'usine <b>${code}</b> : ${r.started.length ? `${r.started.length} cycle(s) en cours suivi(s) (alerte ci-dessus, puis ⏱️ et 🔴)` : 'aucun nouveau cycle en cours à suivre'} ; ses prochains lancements seront alertés. /oublier_${code} pour arrêter.`, { silent: true });
+          await this.telegram.sendMessage(r.error ? `❌ ${r.error}. /usines pour la liste.` : `✅ Alertes ${r.already ? 'déjà actives' : 'activées'} pour l'usine <b>${code}</b> : chacun de ses prochains tokens sera alerté dès sa création (🏭, puis ⏱️ et 🔴).${r.running ? ` Ses ${r.running} cycle(s) déjà en cours ne sont pas alertés.` : ''} /oublier_${code} pour arrêter.`, { silent: true });
         } else {
           const r = await this.operators.unfollowFactory(code);
           await this.telegram.sendMessage(r.error ? `❌ ${r.error}. /usines pour la liste.` : `⏹️ Alertes ${r.was ? 'coupées' : 'déjà inactives'} pour l'usine <b>${code}</b>${r.stopped ? ` (${r.stopped} cycle(s) en cours passés en silence)` : ''}. Ses cycles restent enregistrés.`, { silent: true });

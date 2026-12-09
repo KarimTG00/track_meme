@@ -70,6 +70,8 @@ export function configMatches(cfg, F = C.fingerprint) {
     && cfg.creatorLiquidityPct >= F.minCreatorLiquidityPct;
 }
 
+// Coupure réelle (retrait ou vente) : ni délai dépassé, ni token abandonné.
+const isCut = (r) => !!r && !String(r).startsWith('plus de') && !String(r).startsWith('inactif');
 const median = (a) => {
   const s = a.filter((x) => x != null && Number.isFinite(x)).sort((x, y) => x - y);
   return s.length ? s[Math.floor(s.length / 2)] : null;
@@ -357,7 +359,7 @@ export class OperatorWatch {
     ).toArray();
     for (const g of groups.values()) {
       const mine = docs.filter((d) => d.config === g.config);
-      const cuts = mine.filter((d) => d.status === 'cut' && d.cutReason && !d.cutReason.startsWith('plus de'));
+      const cuts = mine.filter((d) => d.status === 'cut' && isCut(d.cutReason));
       g.launches24h = mine.length;
       g.cuts24h = cuts.length;
       g.medianMin = median(cuts.map((d) => d.durationMin));
@@ -379,7 +381,7 @@ export class OperatorWatch {
     return { config: found[0] };
   }
 
-  // Active les alertes d'une usine : ses prochains lancements et ses cycles en cours (alerte puis suivi ⏱️ et coupure 🔴).
+  // Active les alertes d'une usine pour ses prochains lancements (alerte 🏭, suivi ⏱️, coupure 🔴).
   async followFactory(code, now = Date.now()) {
     const { config, error } = this.#findConfig(code);
     if (error) return { error };
@@ -390,21 +392,10 @@ export class OperatorWatch {
     this.removed.configs.delete(config);
     if (feeClaimer) { this.followedClaimers.add(feeClaimer); this.removed.claimers.delete(feeClaimer); }
     await this.#saveFollowed();
-    const started = [];
-    for (const c of cycles.filter((x) => !x.followed)) {
-      c.followed = true;
-      if (!c.symbol) Object.assign(c, await this.#metadata(c._id).then((m) => ({ name: c.name ?? m.name, symbol: m.symbol })));
-      await this.#noteExecutor(c.creator, now);
-      if (this.telegram) {
-        const m = await this.telegram.sendMessage(formatLaunch(c, await this.history(7, now, true, config), now, { joined: true })).catch((e) => { log.warn(`Usines à tokens : alerte non envoyée (${e.message})`); return null; });
-        c.messageId = m?.message_id ?? null;
-      }
-      c.lastMessageAt = new Date(now);
-      await this.launches.updateOne({ _id: c._id }, { $set: { followed: true, followedAt: new Date(now), messageId: c.messageId, lastMessageAt: c.lastMessageAt, name: c.name, symbol: c.symbol } });
-      started.push(c);
-    }
-    log.notice(`Usines à tokens : alertes activées pour l'usine ${config} (${started.length} cycle(s) en cours suivis)`);
-    return { config, feeClaimer, already, started };
+    // Seuls les prochains lancements sont alertés : les cycles déjà en cours restent en silence.
+    const running = cycles.filter((x) => !x.followed).length;
+    log.notice(`Usines à tokens : alertes activées pour l'usine ${config}`);
+    return { config, feeClaimer, already, running };
   }
 
   // Coupe les alertes d'une usine (ses cycles restent enregistrés en silence).
@@ -517,13 +508,23 @@ export class OperatorWatch {
         if (c.maxPoolSol > 0 && m.quoteSol < c.maxPoolSol * C.follow.deadLiquidityRatio) { await this.close(c, { at: now, reason: 'liquidité retirée (vue sur DexScreener)' }); continue; }
       }
       if (!pt.price) continue;
+      // Cycle mort sans retrait de liquidité : l'usine a revendu sur la courbe, ou le prix ne bouge plus.
+      if (!c.movePrice || Math.abs(pt.price / c.movePrice - 1) > C.follow.moveRatio) { c.movePrice = pt.price; c.lastMoveAt = new Date(now); }
+      c.lastMoveAt ??= new Date(c.createdAt);
+      if (pt.phase === 'courbe' && c.maxPoolSol > 0 && pt.sol < c.maxPoolSol * C.follow.curveDumpRatio) {
+        c.poolSol = pt.sol; c.lastPrice = pt.price;
+        await this.close(c, { at: now, reason: `vente sur la courbe (${sol(pt.sol)} sur ${sol(c.maxPoolSol)})` }); continue;
+      }
+      if (now - new Date(c.lastMoveAt).getTime() > C.follow.staleMin * 60_000) {
+        await this.close(c, { at: now, reason: `inactif depuis ${C.follow.staleMin} min (abandonné)` }); continue;
+      }
       const x = pt.price / c.entryPrice;
       c.lastPrice = pt.price;
       c.poolSol = pt.sol;
       c.maxPoolSol = Math.max(c.maxPoolSol ?? 0, pt.sol);
       if (x > c.peakX) { c.peakX = x; c.peakAt = new Date(now); }
       c.series.push({ t: new Date(now), x: Math.round(x * 1000) / 1000, sol: Math.round(pt.sol * 100) / 100, phase: pt.phase });
-      const update = { lastPrice: c.lastPrice, poolSol: c.poolSol, maxPoolSol: c.maxPoolSol, peakX: c.peakX, peakAt: c.peakAt, migratedAt: c.migratedAt, name: c.name, symbol: c.symbol };
+      const update = { movePrice: c.movePrice, lastMoveAt: c.lastMoveAt, lastPrice: c.lastPrice, poolSol: c.poolSol, maxPoolSol: c.maxPoolSol, peakX: c.peakX, peakAt: c.peakAt, migratedAt: c.migratedAt, name: c.name, symbol: c.symbol };
       if (c.followed && this.telegram && now - new Date(c.lastMessageAt).getTime() >= C.follow.messageEveryMin * 60_000) {
         c.lastMessageAt = new Date(now);
         update.lastMessageAt = c.lastMessageAt;
@@ -554,7 +555,7 @@ export class OperatorWatch {
   // Statistiques des cycles terminés (coupés par l'opérateur) sur les derniers jours.
   async history(days = 7, now = Date.now(), followed = true, config = null) {
     const docs = await this.launches.find({ ...(config ? { config } : { followed }), status: 'cut', cutReason: { $ne: null }, createdAt: { $gte: new Date(now - days * 86400_000) } }, { projection: { series: 0 } }).toArray();
-    const real = docs.filter((d) => !String(d.cutReason).startsWith('plus de'));
+    const real = docs.filter((d) => isCut(d.cutReason));
     return {
       n: real.length,
       medianMin: median(real.map((d) => d.durationMin)),
@@ -582,18 +583,19 @@ export class OperatorWatch {
 
 // --- Messages Telegram ---
 const links = (mint) => `<a href="https://dexscreener.com/solana/${mint}">DexScreener</a> · <a href="https://solscan.io/token/${mint}">Solscan</a>`;
-const title = (c) => `${c.symbol ? `$${esc(c.symbol)}` : 'token'}${c.name ? ` · ${esc(c.name).slice(0, 40)}` : ''}`;
+// Le token est désigné par son adresse (copiable d'un appui), pas par son ticker.
+const title = (c) => `<code>${esc(c._id)}</code>`;
 const histLine = (s) => (s.n ? `📊 ${s.n} cycle(s) sur 7 j : coupure médiane ${fmtMin(s.medianMin)}, la plus rapide ${fmtMin(s.minMin)} · pic médian ${fx(s.medianPeak)} · SOL dans le pool à la coupure (médiane) ${sol(s.medianCutSol)}` : '📊 Pas encore de cycle enregistré. Historique du 8/12 (36 cycles) : coupure médiane 21 min, la plus rapide 8,5 min, 6 coupures avant 14 min.');
 
-export function formatLaunch(c, s, now = Date.now(), { joined = false } = {}) {
+export function formatLaunch(c, s, now = Date.now()) {
   const lag = Math.round((now - new Date(c.createdAt).getTime()) / 1000);
   const age = lag < 120 ? `${lag} s` : `${Math.round(lag / 60)} min`;
   return [
-    joined ? `🏭 <b>Usine à tokens : suivi lancé</b> ${title(c)} (cycle en cours, usine <code>${OperatorWatch.code(c.config)}</code>)` : `🏭 <b>Usine à tokens : nouveau lancement</b> ${title(c)}`,
+    `🏭 <b>Usine à tokens : nouveau lancement</b> (usine ${OperatorWatch.code(c.config)})`,
+    title(c),
     `Créé il y a ${age} sur la courbe Meteora · achat du créateur <b>${c.creatorBuySol.toFixed(2)} SOL</b> sur ${c.thresholdSol} (${Math.round((c.creatorBuySol / c.thresholdSol) * 100)} % de la courbe)`,
     `Courbe : ${c.curveSharePct} % de l'offre en vente · ${c.creatorLiquidityPct} % de la liquidité au créateur`,
     `Exécutant <code>${esc(c.creator)}</code>${c.newExecutor ? ' 🆕 <b>nouvel exécutant</b>' : ''}`,
-    `<code>${esc(c._id)}</code>`,
     links(c._id),
     histLine(s),
     `<i>Observation seulement : l'opérateur coupe quand il veut, la coupure efface tout.</i>`,
@@ -607,7 +609,7 @@ export function formatFollow(c, x, ageMin) {
 
 export function formatCut(c, s) {
   return [
-    `🔴 <b>Coupure</b> ${title(c)} après <b>${fmtMin(c.durationMin)}</b> (${esc(c.cutReason)})`,
+    isCut(c.cutReason) ? `🔴 <b>Coupure</b> ${title(c)} après <b>${fmtMin(c.durationMin)}</b> (${esc(c.cutReason)})` : `⚪ <b>Fin du suivi</b> ${title(c)} après ${fmtMin(c.durationMin)} (${esc(c.cutReason)})`,
     `Pic ${fx(c.peakX)} depuis l'alerte · dernier prix vu ${fx(c.lastX)} · SOL dans le pool juste avant ${sol(c.cutPoolSol)} (max ${sol(c.maxPoolSol)})`,
     histLine(s),
   ].join('\n');
@@ -618,7 +620,7 @@ export function formatOperators(snap, now = Date.now()) {
   lines.push(snap.active.length ? `\n<b>En cours (${snap.active.length})</b>` : '\nAucun cycle en cours.');
   for (const c of snap.active) {
     const age = (now - new Date(c.createdAt).getTime()) / 60000;
-    lines.push(`• ${title(c)} · ${age.toFixed(0)} min · ${fx(c.lastPrice / c.entryPrice)} (pic ${fx(c.peakX)}) · ${sol(c.poolSol)}\n<code>${esc(c._id)}</code>`);
+    lines.push(`• ${title(c)}\n   ${age.toFixed(0)} min · ${fx(c.lastPrice / c.entryPrice)} (pic ${fx(c.peakX)}) · ${sol(c.poolSol)}`);
   }
   const h = (label, s) => (s.n ? `${label} : ${s.n} cycle(s), coupure médiane ${fmtMin(s.medianMin)} (min ${fmtMin(s.minMin)}), pic médian ${fx(s.medianPeak)}, SOL à la coupure ${sol(s.medianCutSol)}` : `${label} : aucun cycle terminé`);
   lines.push('', '<b>Usines suivies</b> (alertes)', h('24 h', snap.day), h('7 j', snap.week));
@@ -639,10 +641,10 @@ export function formatFactories(list, now = Date.now(), max = 15) {
   const n = list.reduce((a, g) => a + g.cycles.length, 0);
   const blocks = [`🏭 <b>Usines actives</b> : ${list.length} usine(s), ${n} cycle(s) en cours${list.length > max ? ` (les ${max} premières)` : ''}\n✅ = alertes actives`];
   for (const g of list.slice(0, max)) {
-    const cyc = g.cycles.slice(0, 3).map((c) => `${c.symbol ? `$${esc(c.symbol)}` : `<code>${esc(c._id.slice(0, 6))}</code>`} ${((now - new Date(c.createdAt).getTime()) / 60000).toFixed(0)} min ${fx(c.lastPrice / c.entryPrice)}`).join(' · ');
+    const cyc = g.cycles.slice(0, 3).map((c) => `\n• <code>${esc(c._id)}</code> ${((now - new Date(c.createdAt).getTime()) / 60000).toFixed(0)} min ${fx(c.lastPrice / c.entryPrice)}`).join('');
     const hist = g.cuts24h ? `coupure médiane ${fmtMin(g.medianMin)}, la plus rapide ${fmtMin(g.minMin)}` : 'aucune coupure vue';
     blocks.push([
-      `${g.followed ? '✅' : '▫️'} <b>${g.code}</b> · courbe ${g.thresholdSol} SOL · ${g.cycles.length} en cours : ${cyc}${g.cycles.length > 3 ? ' …' : ''}`,
+      `${g.followed ? '✅' : '▫️'} <b>${g.code}</b> · courbe ${g.thresholdSol} SOL · ${g.cycles.length} en cours :${cyc}${g.cycles.length > 3 ? `\n• … et ${g.cycles.length - 3} autre(s)` : ''}`,
       `24 h : ${g.launches24h} lancement(s), ${hist}`,
       g.followed ? `/oublier_${g.code}` : `/suivre_${g.code}`,
     ].join('\n'));

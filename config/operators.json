@@ -16,12 +16,15 @@
     "feeClaimers": ["HMfHcRJkzeSTr8BdABv6xwNxE9LWbDMm5eG1Wi82UfGC"]
   },
   "follow": {
-    "_comment": "Relevé du prix toutes les pollSec secondes ; message de suivi toutes les messageEveryMin minutes en réponse à l'alerte ; ⚠️ dès riskMin minutes (coupure la plus rapide observée : 8,5 min).",
+    "_comment": "Relevé du prix toutes les pollSec secondes ; message de suivi toutes les messageEveryMin minutes en réponse à l'alerte ; ⚠️ dès riskMin minutes (coupure la plus rapide observée : 8,5 min). Sur la courbe, SOL tombé sous curveDumpRatio de son max = vente de l'usine (coupure) ; prix immobile (variation < moveRatio) pendant staleMin = token abandonné (fin du suivi, hors statistiques).",
     "pollSec": 30,
     "messageEveryMin": 3,
     "riskMin": 8,
     "maxCycleMin": 180,
-    "deadLiquidityRatio": 0.15
+    "deadLiquidityRatio": 0.15,
+    "curveDumpRatio": 0.5,
+    "moveRatio": 0.005,
+    "staleMin": 30
   },
   "executorDays": 7,
   "maxExecutors": 20
