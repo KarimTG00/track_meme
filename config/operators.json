@@ -22,6 +22,7 @@
     "riskMin": 8,
     "maxCycleMin": 180,
     "deadLiquidityRatio": 0.15,
+    "_deadLiquidity": "Après la graduation : coupure quand le coffre de SOL du pool final (lu on-chain) tombe sous deadLiquidityRatio de son maximum, ou quand la liquidité du pool est à zéro.",
     "curveDumpRatio": 0.5,
     "moveRatio": 0.005,
     "staleMin": 30

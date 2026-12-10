@@ -6,7 +6,7 @@
 // Détection (WebSocket Helius, logsSubscribe) :
 //   - toutes les créations de pool du programme DBC ; empreinte lue dans la config de la courbe (cache) puis dans le pool ;
 //   - les transactions de chaque exécutant repéré : un RemoveLiquidity sur un token suivi = coupure.
-// Suivi : relevé toutes les follow.pollSec (compte du pool pendant la courbe, DexScreener après la migration),
+// Suivi : relevé on-chain toutes les follow.pollSec (pool DBC pendant la courbe, pool final DAMM v2 après la graduation),
 // message en réponse à l'alerte toutes les follow.messageEveryMin. Chaque cycle est enregistré (operator_launches)
 // pour mesurer quand l'opérateur coupe. Le bot alerte seulement : il n'achète rien.
 import { readFileSync } from 'node:fs';
@@ -62,6 +62,15 @@ export function decodePool(b) {
   };
 }
 
+// Pool final DAMM v2 (programme cp-amm), positions relevées sur un vrai pool issu d'une migration DBC (2026-12-10) :
+// token A (le token) 168, token B (WSOL) 200, coffre A 232, coffre B 264, liquidité 360 (u128), sqrt_price 456 (u128, même convention que DBC).
+export const DAMM = 'cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG';
+export function decodeDamm(b) {
+  return { tokenMint: key(b, 168), quoteMint: key(b, 200), tokenVault: key(b, 232), solVault: key(b, 264), liquidity: u128(b, 360), sqrt: u128(b, 456) };
+}
+// Montant d'un compte de jetons SPL / Token-2022 (u64 à l'octet 64).
+export const tokenAmount = (b) => Number(u64(b, 64));
+
 // L'empreinte de l'usine dans la config : courbe minuscule, presque toute la liquidité au créateur.
 export function configMatches(cfg, F = C.fingerprint) {
   if (cfg.quoteMint !== WSOL || !cfg.supply) return false;
@@ -71,7 +80,7 @@ export function configMatches(cfg, F = C.fingerprint) {
 }
 
 // Coupure réelle (retrait ou vente) : ni délai dépassé, ni token abandonné.
-const isCut = (r) => !!r && !String(r).startsWith('plus de') && !String(r).startsWith('inactif');
+const isCut = (r) => !!r && !/^(plus de|inactif|pool final introuvable)/.test(String(r));
 const median = (a) => {
   const s = a.filter((x) => x != null && Number.isFinite(x)).sort((x, y) => x - y);
   return s.length ? s[Math.floor(s.length / 2)] : null;
@@ -160,7 +169,13 @@ export class OperatorWatch {
   async transaction(signature) {
     // Juste après la notification, la transaction peut ne pas être encore servie : quelques essais.
     for (let a = 0; a < 5; a++) {
-      const tx = await this.rpc('getTransaction', [signature, { encoding: 'jsonParsed', commitment: 'confirmed', maxSupportedTransactionVersion: 0 }]);
+      let tx;
+      try {
+        tx = await this.rpc('getTransaction', [signature, { encoding: 'jsonParsed', commitment: 'confirmed', maxSupportedTransactionVersion: 0 }]);
+      } catch (e) {
+        if (/version/i.test(e.message)) return null; // transaction d'un format plus récent : jamais celles qu'on cherche
+        throw e;
+      }
       if (tx) return tx;
       await sleep(600);
     }
@@ -230,6 +245,7 @@ export class OperatorWatch {
     const logs = v.logs ?? [];
     let job = null;
     if (logs.some((l) => l.includes('Instruction: InitializeVirtualPool'))) job = () => this.onCreation(v.signature);
+    else if (sub.kind === 'dbc' && this.active.size && logs.some((l) => l.includes('Instruction: MigrationDammV2'))) job = () => this.onMigration(v.signature);
     else if (sub.kind === 'executor' && this.active.size && logs.some((l) => /Instruction: Remove(All)?Liquidity/.test(l))) job = () => this.onRemoveLiquidity(v.signature, sub.address);
     if (!job) return;
     this.seen.set(v.signature, Date.now());
@@ -309,7 +325,7 @@ export class OperatorWatch {
     this.stats.followed++;
     await this.#noteExecutor(creator, now);
     if (this.telegram) {
-      const stats = await this.history();
+      const stats = await this.history(7, now, true, config);
       const m = await this.telegram.sendMessage(formatLaunch(c, stats, now)).catch((e) => { log.warn(`Usines à tokens : alerte non envoyée (${e.message})`); return null; });
       c.messageId = m?.message_id ?? null;
     }
@@ -355,7 +371,7 @@ export class OperatorWatch {
     if (!groups.size) return [];
     const docs = await this.launches.find(
       { config: { $in: [...groups.keys()] }, createdAt: { $gte: new Date(now - 86400_000) } },
-      { projection: { config: 1, status: 1, durationMin: 1, cutReason: 1 } },
+      { projection: { config: 1, status: 1, durationMin: 1, cutReason: 1, afterMigMin: 1 } },
     ).toArray();
     for (const g of groups.values()) {
       const mine = docs.filter((d) => d.config === g.config);
@@ -364,6 +380,7 @@ export class OperatorWatch {
       g.cuts24h = cuts.length;
       g.medianMin = median(cuts.map((d) => d.durationMin));
       g.minMin = cuts.length ? Math.min(...cuts.map((d) => d.durationMin)) : null;
+      g.medianAfterMig = median(cuts.map((d) => d.afterMigMin));
       g.followed = this.isFollowed(g.config, g.feeClaimer);
       g.cycles.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     }
@@ -436,7 +453,7 @@ export class OperatorWatch {
     }
   }
 
-  // Nom et ticker : extension de métadonnées du mint Token-2022, sinon DexScreener plus tard.
+  // Nom et ticker : extension de métadonnées du mint Token-2022.
   async #metadata(mint) {
     try {
       const r = await this.rpc('getAccountInfo', [mint, { encoding: 'jsonParsed', commitment: 'confirmed' }]);
@@ -463,13 +480,14 @@ export class OperatorWatch {
   async close(c, { at, reason, signature = null, executor = null }) {
     this.active.delete(c._id);
     const durationMin = (at - new Date(c.createdAt).getTime()) / 60000;
-    const set = { status: 'cut', cutAt: new Date(at), cutReason: reason, cutSignature: signature, durationMin, cutPoolSol: c.poolSol, maxPoolSol: c.maxPoolSol, peakX: c.peakX, peakAt: c.peakAt, lastX: c.lastPrice / c.entryPrice, migratedAt: c.migratedAt, name: c.name, symbol: c.symbol, series: c.series };
+    const afterMigMin = c.migratedAt ? (at - new Date(c.migratedAt).getTime()) / 60000 : null;
+    const set = { status: 'cut', cutAt: new Date(at), cutReason: reason, cutSignature: signature, durationMin, afterMigMin, peakAfterMig: c.peakAfterMig ?? null, cutPoolSol: c.poolSol, maxPoolSol: c.maxPoolSol, peakX: c.peakX, peakAt: c.peakAt, lastX: c.lastPrice / c.entryPrice, migratedAt: c.migratedAt, name: c.name, symbol: c.symbol, series: c.series };
     await this.launches.updateOne({ _id: c._id }, { $set: set });
     Object.assign(c, set);
     this.stats.cuts++;
     if (!c.followed) return c;
     if (this.telegram) {
-      const stats = await this.history();
+      const stats = await this.history(7, Date.now(), true, c.config);
       await this.telegram.sendMessage(formatCut(c, stats), { replyTo: c.messageId }).catch((e) => log.warn(`Usines à tokens : message de coupure non envoyé (${e.message})`));
     }
     log.notice(`Usine à tokens : coupure de ${c.symbol ? `$${c.symbol} ` : ''}${c._id} après ${durationMin.toFixed(1)} min (${reason})`);
@@ -477,35 +495,98 @@ export class OperatorWatch {
   }
 
   // --- Suivi des cycles en cours ---
-  // Pools encore sur la courbe : lus en lot (getMultipleAccounts, 100 par requête). Après la migration : DexScreener (30 par requête).
+  // Tout est lu on-chain, en lot (getMultipleAccounts, 100 comptes par requête) :
+  // sur la courbe, le compte du pool DBC ; après la graduation, le pool final DAMM v2 et son coffre de SOL.
+  async #accounts(addresses) {
+    const out = new Map();
+    for (let i = 0; i < addresses.length; i += 100) {
+      const chunk = addresses.slice(i, i + 100);
+      const r = await this.rpc('getMultipleAccounts', [chunk, { encoding: 'base64', commitment: 'confirmed' }]);
+      (r?.value ?? []).forEach((v, k) => { if (v) out.set(chunk[k], Buffer.from(v.data[0], 'base64')); });
+    }
+    return out;
+  }
+
+  // Pool final d'un token gradué : lu dans la transaction de migration (instruction DBC MigrationDammV2, compte 4).
+  async #dammFromTx(tx, c) {
+    if (!(tx?.meta?.logMessages ?? []).some((l) => l.includes('Instruction: MigrationDammV2'))) return null;
+    const ix = tx.transaction.message.instructions.find((x) => x.programId === DBC && x.accounts?.[0] === c.pool);
+    const address = ix?.accounts?.[4];
+    const b = address ? await this.account(address) : null;
+    const d = b ? decodeDamm(b) : null;
+    if (d?.tokenMint !== c._id) return null;
+    return { dammPool: address, solVault: d.solVault, tokenVault: d.tokenVault, migratedAt: new Date((tx.blockTime ?? Date.now() / 1000) * 1000) };
+  }
+
+  // Secours du relevé : recherche de la transaction de migration dans l'historique du pool DBC.
+  async #findDamm(c) {
+    const sigs = await this.rpc('getSignaturesForAddress', [c.pool, { limit: 40, commitment: 'confirmed' }]) ?? [];
+    for (const s of sigs) {
+      if (s.err) continue;
+      const d = await this.#dammFromTx(await this.transaction(s.signature), c);
+      if (d) return d;
+    }
+    return null;
+  }
+
+  // Graduation vue en direct sur le WebSocket (logs du programme DBC) : quelques secondes après la migration.
+  async onMigration(signature, now = Date.now()) {
+    const tx = await this.transaction(signature);
+    const pool = tx?.transaction?.message?.instructions?.find((x) => x.programId === DBC && (x.accounts?.length ?? 0) >= 20)?.accounts?.[0];
+    const c = [...this.active.values()].find((x) => x.pool === pool);
+    if (!c || c.dammPool) return null;
+    const d = await this.#dammFromTx(tx, c);
+    if (!d) return null;
+    Object.assign(c, d);
+    await this.launches.updateOne({ _id: c._id }, { $set: d });
+    await this.#graduation(c, now);
+    return c;
+  }
+
   async poll(now = Date.now()) {
     if (!this.active.size) return;
     const list = [...this.active.values()];
-    const onCurve = list.filter((c) => !c.migratedAt);
-    const pools = new Map();
-    for (let i = 0; i < onCurve.length; i += 100) {
-      const chunk = onCurve.slice(i, i + 100);
-      const r = await this.rpc('getMultipleAccounts', [chunk.map((c) => c.pool), { encoding: 'base64', commitment: 'confirmed' }]);
-      (r?.value ?? []).forEach((v, k) => { if (v) pools.set(chunk[k]._id, decodePool(Buffer.from(v.data[0], 'base64'))); });
+    // Graduations repérées au relevé précédent : recherche du pool final (quelques essais, la transaction peut tarder).
+    for (const c of list.filter((x) => x.migratedAt && !x.dammPool)) {
+      const d = await this.#findDamm(c).catch(() => null);
+      if (d) {
+        Object.assign(c, d);
+        await this.launches.updateOne({ _id: c._id }, { $set: d });
+        await this.#graduation(c, now);
+      } else if ((c.dammTries = (c.dammTries ?? 0) + 1) >= 6) {
+        await this.close(c, { at: now, reason: 'pool final introuvable après la graduation' });
+      }
     }
-    const migrated = list.filter((c) => c.migratedAt || pools.get(c._id)?.migrated);
-    const market = new Map();
-    for (let i = 0; i < migrated.length; i += 30) for (const [k, v] of await this.#dexscreener(migrated.slice(i, i + 30).map((c) => c._id))) market.set(k, v);
+    const accounts = await this.#accounts(list.flatMap((c) => (c.dammPool ? [c.dammPool, c.solVault] : c.migratedAt ? [] : [c.pool])));
     for (const c of list) {
+      if (!this.active.has(c._id)) continue;
       const ageMin = (now - new Date(c.createdAt).getTime()) / 60000;
       if (ageMin > C.follow.maxCycleMin) { await this.close(c, { at: now, reason: `plus de ${C.follow.maxCycleMin} min sans coupure vue` }); continue; }
       let pt = null;
-      const p = pools.get(c._id);
-      if (!c.migratedAt && p && !p.migrated) {
+      if (c.dammPool) {
+        const pb = accounts.get(c.dammPool), vb = accounts.get(c.solVault);
+        if (!pb || !vb) continue;
+        const d = decodeDamm(pb);
+        pt = { price: priceOf(d.sqrt, c.decimals), sol: tokenAmount(vb) / 1e9, phase: 'pool final' };
+        // Liquidité retirée (vue on-chain, même pour un exécutant non abonné) : coupure.
+        if (d.liquidity === 0n || (c.maxPoolSol > 0 && pt.sol < c.maxPoolSol * C.follow.deadLiquidityRatio)) {
+          await this.close(c, { at: now, reason: `retrait de liquidité (pool final vidé : ${sol(pt.sol)})` }); continue;
+        }
+      } else if (!c.migratedAt) {
+        const b = accounts.get(c.pool);
+        if (!b) continue;
+        const p = decodePool(b);
+        if (p.migrated) {
+          // Graduation manquée par le WebSocket : le pool final est cherché tout de suite, sinon aux relevés suivants.
+          c.migratedAt = new Date(now);
+          await this.launches.updateOne({ _id: c._id }, { $set: { migratedAt: c.migratedAt } });
+          const d = await this.#findDamm(c).catch(() => null);
+          if (d) { Object.assign(c, d); await this.launches.updateOne({ _id: c._id }, { $set: d }); await this.#graduation(c, now); }
+          continue;
+        }
         pt = { price: priceOf(p.sqrt, c.decimals), sol: p.quoteSol, phase: 'courbe' };
       } else {
-        if (!c.migratedAt && p?.migrated) c.migratedAt = new Date(now);
-        const m = market.get(c._id);
-        if (!m) continue;
-        c.name ??= m.name; c.symbol ??= m.symbol; c.url = m.url;
-        pt = { price: m.priceNative, sol: m.quoteSol, phase: 'pool final' };
-        // Liquidité presque vide sans retrait vu (opérateur non suivi, abonnement coupé) : coupure.
-        if (c.maxPoolSol > 0 && m.quoteSol < c.maxPoolSol * C.follow.deadLiquidityRatio) { await this.close(c, { at: now, reason: 'liquidité retirée (vue sur DexScreener)' }); continue; }
+        continue;
       }
       if (!pt.price) continue;
       // Cycle mort sans retrait de liquidité : l'usine a revendu sur la courbe, ou le prix ne bouge plus.
@@ -523,8 +604,9 @@ export class OperatorWatch {
       c.poolSol = pt.sol;
       c.maxPoolSol = Math.max(c.maxPoolSol ?? 0, pt.sol);
       if (x > c.peakX) { c.peakX = x; c.peakAt = new Date(now); }
+      if (c.migrationPrice) c.peakAfterMig = Math.max(c.peakAfterMig ?? 1, pt.price / c.migrationPrice);
       c.series.push({ t: new Date(now), x: Math.round(x * 1000) / 1000, sol: Math.round(pt.sol * 100) / 100, phase: pt.phase });
-      const update = { movePrice: c.movePrice, lastMoveAt: c.lastMoveAt, lastPrice: c.lastPrice, poolSol: c.poolSol, maxPoolSol: c.maxPoolSol, peakX: c.peakX, peakAt: c.peakAt, migratedAt: c.migratedAt, name: c.name, symbol: c.symbol };
+      const update = { movePrice: c.movePrice, lastMoveAt: c.lastMoveAt, lastPrice: c.lastPrice, poolSol: c.poolSol, maxPoolSol: c.maxPoolSol, peakX: c.peakX, peakAt: c.peakAt, peakAfterMig: c.peakAfterMig ?? null };
       if (c.followed && this.telegram && now - new Date(c.lastMessageAt).getTime() >= C.follow.messageEveryMin * 60_000) {
         c.lastMessageAt = new Date(now);
         update.lastMessageAt = c.lastMessageAt;
@@ -534,22 +616,20 @@ export class OperatorWatch {
     }
   }
 
-  async #dexscreener(mints) {
-    const out = new Map();
-    try {
-      const r = await this.fetch(`https://api.dexscreener.com/tokens/v1/solana/${mints.slice(0, 30).join(',')}`, { signal: AbortSignal.timeout(15_000) });
-      const pairs = r.ok ? await r.json() : [];
-      for (const p of Array.isArray(pairs) ? pairs : []) {
-        if (p.quoteToken?.address !== WSOL) continue;
-        const mint = p.baseToken?.address;
-        const prev = out.get(mint);
-        if (prev && prev.quoteSol >= (p.liquidity?.quote ?? 0)) continue;
-        out.set(mint, { priceNative: Number(p.priceNative) || 0, quoteSol: Number(p.liquidity?.quote) || 0, name: p.baseToken?.name ?? null, symbol: p.baseToken?.symbol ?? null, url: p.url ?? null });
-      }
-    } catch (err) {
-      log.info(`Usines à tokens : DexScreener indisponible (${err.message})`);
-    }
-    return out;
+  // Graduation (migration vers le pool final) : prix de référence, et message 🎓 pour une usine suivie.
+  async #graduation(c, now) {
+    if (c.graduated) return;
+    c.graduated = true;
+    const acc = await this.#accounts([c.dammPool, c.solVault]).catch(() => new Map());
+    const b = acc.get(c.dammPool), vb = acc.get(c.solVault);
+    if (b) c.migrationPrice = priceOf(decodeDamm(b).sqrt, c.decimals);
+    if (vb) { c.poolSol = tokenAmount(vb) / 1e9; c.maxPoolSol = Math.max(c.maxPoolSol ?? 0, c.poolSol); }
+    if (c.migrationPrice) c.lastPrice = c.migrationPrice;
+    log.notice(`Usines à tokens : graduation de ${c._id} après ${((new Date(c.migratedAt) - new Date(c.createdAt)) / 60000).toFixed(1)} min`);
+    await this.launches.updateOne({ _id: c._id }, { $set: { graduated: true, migrationPrice: c.migrationPrice ?? null, poolSol: c.poolSol, maxPoolSol: c.maxPoolSol } });
+    if (!c.followed || !this.telegram) return;
+    const stats = await this.history(7, now, true, c.config);
+    await this.telegram.sendMessage(formatGraduation(c, stats, now), { replyTo: c.messageId }).catch((e) => log.warn(`Usines à tokens : graduation non envoyée (${e.message})`));
   }
 
   // Statistiques des cycles terminés (coupés par l'opérateur) sur les derniers jours.
@@ -560,6 +640,9 @@ export class OperatorWatch {
       n: real.length,
       medianMin: median(real.map((d) => d.durationMin)),
       minMin: real.length ? Math.min(...real.map((d) => d.durationMin)) : null,
+      graduated: real.filter((d) => d.afterMigMin != null).length,
+      medianAfterMig: median(real.map((d) => d.afterMigMin)),
+      medianPeakAfterMig: median(real.map((d) => d.peakAfterMig)),
       medianPeak: median(real.map((d) => d.peakX)),
       medianCutSol: median(real.map((d) => d.cutPoolSol)),
       early: real.filter((d) => d.durationMin < C.follow.riskMin + 6).length,
@@ -585,7 +668,7 @@ export class OperatorWatch {
 const links = (mint) => `<a href="https://dexscreener.com/solana/${mint}">DexScreener</a> · <a href="https://solscan.io/token/${mint}">Solscan</a>`;
 // Le token est désigné par son adresse (copiable d'un appui), pas par son ticker.
 const title = (c) => `<code>${esc(c._id)}</code>`;
-const histLine = (s) => (s.n ? `📊 ${s.n} cycle(s) sur 7 j : coupure médiane ${fmtMin(s.medianMin)}, la plus rapide ${fmtMin(s.minMin)} · pic médian ${fx(s.medianPeak)} · SOL dans le pool à la coupure (médiane) ${sol(s.medianCutSol)}` : '📊 Pas encore de cycle enregistré. Historique du 8/12 (36 cycles) : coupure médiane 21 min, la plus rapide 8,5 min, 6 coupures avant 14 min.');
+const histLine = (s) => (s.n ? `📊 Cette usine, ${s.n} cycle(s) sur 7 j : coupure médiane ${fmtMin(s.medianMin)}${s.medianAfterMig != null ? ` (${fmtMin(s.medianAfterMig)} après la graduation)` : ''}, la plus rapide ${fmtMin(s.minMin)} · pic médian ${fx(s.medianPeak)} · SOL dans le pool à la coupure (médiane) ${sol(s.medianCutSol)}` : '📊 Pas encore de cycle terminé enregistré pour cette usine.');
 
 export function formatLaunch(c, s, now = Date.now()) {
   const lag = Math.round((now - new Date(c.createdAt).getTime()) / 1000);
@@ -602,15 +685,27 @@ export function formatLaunch(c, s, now = Date.now()) {
   ].join('\n');
 }
 
+export function formatGraduation(c, s, now = Date.now()) {
+  const ageMin = (new Date(c.migratedAt ?? now).getTime() - new Date(c.createdAt).getTime()) / 60000;
+  const mcSol = c.migrationPrice ? c.migrationPrice * 1e9 : null;
+  const hist = s.graduated ? `📊 Cette usine coupe en général <b>${fmtMin(s.medianAfterMig)} après la graduation</b> (${s.graduated} cycle(s)), pic médian après graduation ${fx(s.medianPeakAfterMig)}.` : '📊 Pas encore de coupure après graduation enregistrée pour cette usine.';
+  return [
+    `🎓 <b>Graduation</b> ${title(c)} après ${ageMin.toFixed(0)} min (usine ${OperatorWatch.code(c.config)})`,
+    `Pool final ouvert · capitalisation ≈ ${mcSol ? `${Math.round(mcSol)} SOL` : '?'} · ${sol(c.poolSol)} dans le pool · prix ${fx(c.lastPrice / c.entryPrice)} depuis l'alerte`,
+    hist,
+    links(c._id),
+  ].join('\n');
+}
+
 export function formatFollow(c, x, ageMin) {
   const risk = ageMin >= C.follow.riskMin ? ' ⚠️ <b>zone de risque</b>' : '';
-  return `⏱️ ${title(c)} · ${ageMin.toFixed(0)} min${risk}\nPrix ${fx(x)} depuis l'alerte (pic ${fx(c.peakX)}) · ${sol(c.poolSol)} dans le pool (${c.migratedAt ? 'pool final' : 'courbe'})`;
+  return `⏱️ ${title(c)} · ${ageMin.toFixed(0)} min${risk}\nPrix ${fx(x)} depuis l'alerte (pic ${fx(c.peakX)})${c.migrationPrice ? ` · ${fx(c.lastPrice / c.migrationPrice)} depuis la graduation` : ''} · ${sol(c.poolSol)} dans le pool (${c.dammPool ? 'pool final' : c.migratedAt ? 'graduation en cours' : 'courbe'})`;
 }
 
 export function formatCut(c, s) {
   return [
     isCut(c.cutReason) ? `🔴 <b>Coupure</b> ${title(c)} après <b>${fmtMin(c.durationMin)}</b> (${esc(c.cutReason)})` : `⚪ <b>Fin du suivi</b> ${title(c)} après ${fmtMin(c.durationMin)} (${esc(c.cutReason)})`,
-    `Pic ${fx(c.peakX)} depuis l'alerte · dernier prix vu ${fx(c.lastX)} · SOL dans le pool juste avant ${sol(c.cutPoolSol)} (max ${sol(c.maxPoolSol)})`,
+    `Pic ${fx(c.peakX)} depuis l'alerte${c.afterMigMin != null ? ` · coupé ${fmtMin(c.afterMigMin)} après la graduation (pic après graduation ${fx(c.peakAfterMig)})` : ' · avant la graduation'} · SOL dans le pool juste avant ${sol(c.cutPoolSol)} (max ${sol(c.maxPoolSol)})`,
     histLine(s),
   ].join('\n');
 }
@@ -642,7 +737,7 @@ export function formatFactories(list, now = Date.now(), max = 15) {
   const blocks = [`🏭 <b>Usines actives</b> : ${list.length} usine(s), ${n} cycle(s) en cours${list.length > max ? ` (les ${max} premières)` : ''}\n✅ = alertes actives`];
   for (const g of list.slice(0, max)) {
     const cyc = g.cycles.slice(0, 3).map((c) => `\n• <code>${esc(c._id)}</code> ${((now - new Date(c.createdAt).getTime()) / 60000).toFixed(0)} min ${fx(c.lastPrice / c.entryPrice)}`).join('');
-    const hist = g.cuts24h ? `coupure médiane ${fmtMin(g.medianMin)}, la plus rapide ${fmtMin(g.minMin)}` : 'aucune coupure vue';
+    const hist = g.cuts24h ? `coupure médiane ${fmtMin(g.medianMin)}${g.medianAfterMig != null ? ` (${fmtMin(g.medianAfterMig)} après la graduation)` : ''}, la plus rapide ${fmtMin(g.minMin)}` : 'aucune coupure vue';
     blocks.push([
       `${g.followed ? '✅' : '▫️'} <b>${g.code}</b> · courbe ${g.thresholdSol} SOL · ${g.cycles.length} en cours :${cyc}${g.cycles.length > 3 ? `\n• … et ${g.cycles.length - 3} autre(s)` : ''}`,
       `24 h : ${g.launches24h} lancement(s), ${hist}`,

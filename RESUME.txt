@@ -99,6 +99,8 @@ Usines à tokens Meteora (depuis le 9/12)
 - /usines montre les usines qui ont un cycle en cours ; /suivre_code active
   les alertes pour les prochains tokens d'une usine, /oublier_code les coupe.
   Les tokens sont désignés par leur adresse.
+- Graduation 🎓 annoncée en direct pour les usines suivies, avec le temps
+  habituel de l'usine avant la coupure (hz7rsxte : environ 2 à 5 min).
 
 2. LA STRATÉGIE
 ---------------
