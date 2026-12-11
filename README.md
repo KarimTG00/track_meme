@@ -218,6 +218,8 @@ Positions **simulées** (aucun argent) sur les usines suivies avec `/suivre_code
 
 Mise 0,1 SOL, vente à **+20 %**, stop à **−15 %**, sécurité à 60 min. Les prix sont lus on-chain toutes les 2 s (pool DBC, puis pool final après la graduation). Exécution réaliste : l'ordre est rempli au relevé suivant le signal (délai de réaction), avec l'impact de prix d'un pool à produit constant, 1 % de frais par opération et 0,0005 SOL de frais réseau. Un aller-retour à prix constant coûte environ 4,7 % : +20 % net demande une hausse du prix d'environ 26 %. Si l'usine vide le pool avant la vente, la position est perdue (−100 %).
 
+**`/suivies`** : toutes les usines suivies, même sans cycle en cours (lancements 24 h / 7 j, gradués, dernier lancement, résultat papier sur 7 j, `/oublier_code`).
+
 Messages 📝 (silencieux, en réponse à l'alerte) à l'achat et à la vente ; **`/papier [jours]`** : résultats par stratégie et par usine, positions en cours, dernières ventes. Collection `paper_trades`. Option `--no-paper`. Le trading réel n'est pas branché.
 
 ### Interface web du paper trading (`web/`, `src/web/server.js`)

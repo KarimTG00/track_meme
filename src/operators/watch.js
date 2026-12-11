@@ -388,6 +388,39 @@ export class OperatorWatch {
     return [...groups.values()].sort((a, b) => b.followed - a.followed || b.cycles.length - a.cycles.length || b.launches24h - a.launches24h);
   }
 
+  // Toutes les usines suivies (/suivies) : configs suivies et configs vues des bénéficiaires suivis, avec leur activité.
+  async followedList(now = Date.now()) {
+    const claimers = [...this.followedClaimers];
+    const since = new Date(now - 7 * 86400_000);
+    const projection = { config: 1, feeClaimer: 1, createdAt: 1, status: 1, graduated: 1, thresholdSol: 1 };
+    const byId = new Map();
+    for (const q of [{ config: { $in: [...this.followedConfigs] } }, { feeClaimer: { $in: claimers } }]) {
+      for (const d of await this.launches.find({ ...q, createdAt: { $gte: since } }, { projection }).toArray()) byId.set(d._id, d);
+    }
+    const docs = [...byId.values()];
+    const configs = new Set([...this.followedConfigs, ...docs.map((d) => d.config)]);
+    const list = [...configs].map((config) => {
+      const mine = docs.filter((d) => d.config === config);
+      const last = mine.reduce((m, d) => (!m || d.createdAt > m ? d.createdAt : m), null);
+      return {
+        config, code: OperatorWatch.code(config),
+        by: this.followedConfigs.has(config) ? 'usine' : 'bénéficiaire',
+        thresholdSol: mine.find((d) => d.thresholdSol)?.thresholdSol ?? this.configs.get(config)?.thresholdSol ?? null,
+        day: mine.filter((d) => new Date(d.createdAt) >= new Date(now - 86400_000)).length,
+        week: mine.length,
+        graduated: mine.filter((d) => d.graduated).length,
+        lastAt: last,
+        running: [...this.active.values()].filter((c) => c.config === config).length,
+      };
+    });
+    const seenClaimers = new Set(docs.flatMap((d) => [d.feeClaimer]));
+    return {
+      factories: list.sort((a, b) => b.running - a.running || (b.lastAt ?? 0) - (a.lastAt ?? 0)),
+      idleClaimers: claimers.filter((c) => !seenClaimers.has(c)),
+      executors: this.executors.size,
+    };
+  }
+
   // Retrouve la config d'une usine d'après son code (configs vues ou cycles en cours).
   #findConfig(code) {
     const want = String(code ?? '').trim().toLowerCase();
@@ -733,6 +766,26 @@ export function formatOperators(snap, now = Date.now()) {
     for (const e of snap.executors) lines.push(`• <code>${esc(e._id)}</code> · ${e.launches} lancement(s), vu il y a ${Math.round((now - new Date(e.lastSeenAt).getTime()) / 60000)} min`);
   }
   return lines.join('\n');
+}
+
+const ago = (d, now) => { const m = Math.round((now - new Date(d)) / 60000); return m < 60 ? `il y a ${m} min` : m < 1440 ? `il y a ${Math.round(m / 60)} h` : `il y a ${Math.round(m / 1440)} j`; };
+
+// /suivies : toutes les usines dont les nouveaux tokens sont alertés (et pris en paper trading).
+export function formatFollowed(r, paper = null, now = Date.now()) {
+  if (!r.factories.length && !r.idleClaimers.length) return ['✅ <b>Usines suivies</b> : aucune. /usines pour en choisir une.'];
+  const blocks = [`✅ <b>Usines suivies</b> : ${r.factories.length} usine(s)${r.executors ? ` · ${r.executors} exécutant(s) suivi(s)` : ''}\nLeurs nouveaux tokens sont alertés et pris en paper trading.`];
+  for (const f of r.factories) {
+    const pp = paper ? ['creation', 'graduation'].map((s) => { const x = paper.get(`${s}|${f.code}`); return x ? `${s === 'creation' ? 'création' : 'graduation'} ${x.n} trade(s) ${x.pnl >= 0 ? '+' : ''}${x.pnl.toFixed(3)} SOL` : null; }).filter(Boolean) : [];
+    blocks.push([
+      `${f.running ? '🟢' : '⚪'} <b>${f.code}</b>${f.thresholdSol ? ` · courbe ${f.thresholdSol} SOL` : ''}${f.by === 'bénéficiaire' ? ' · suivie par son bénéficiaire' : ''}`,
+      `${f.running ? `${f.running} cycle(s) en cours · ` : ''}${f.day} lancement(s) en 24 h, ${f.week} en 7 j (${f.graduated} gradué(s))${f.lastAt ? ` · dernier ${ago(f.lastAt, now)}` : ' · aucun lancement vu en 7 j'}`,
+      pp.length ? `📝 7 j : ${pp.join(' · ')}` : null,
+      `<code>${esc(f.config)}</code>`,
+      f.by === 'usine' ? `/oublier_${f.code}` : null,
+    ].filter(Boolean).join('\n'));
+  }
+  if (r.idleClaimers.length) blocks.push(`Bénéficiaires suivis sans lancement en 7 j : ${r.idleClaimers.map((c) => `<code>${esc(c.slice(0, 8))}…</code>`).join(', ')}`);
+  return blocks;
 }
 
 export function formatFactories(list, now = Date.now(), max = 15) {
