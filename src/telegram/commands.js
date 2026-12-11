@@ -8,6 +8,7 @@ import { formatTheme } from '../narratives/radar.js';
 import { formatWatches } from '../narratives/live.js';
 import { formatFond } from '../narratives/fond.js';
 import { formatOperators, formatFactories } from '../operators/watch.js';
+import { formatPaper } from '../operators/paper.js';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -73,6 +74,7 @@ const HELP = [
   '/suivis : suivis en temps réel en cours (nouveaux tokens d\'une narrative alertée)',
   '/stop_N3 ou /stop N3 : arrêter le suivi N3 · /stop all : tout arrêter',
   '/operateur : usines à tokens Meteora (cycles en cours, heure de coupure médiane, exécutants suivis)',
+  '/papier [jours] : paper trading sur les usines suivies (résultats par stratégie et par usine, positions en cours)',
   '/usines : usines qui ont un cycle en cours maintenant ; /suivre_code pour recevoir ses alertes, /oublier_code pour les couper',
   '/help : cette aide',
 ].join('\n');
@@ -94,13 +96,14 @@ function splitBlocks(blocks) {
 }
 
 export class TelegramCommands {
-  constructor(db, telegram, { radar = null, live = null, fond = null, operators = null } = {}) {
+  constructor(db, telegram, { radar = null, live = null, fond = null, operators = null, paper = null } = {}) {
     this.tracking = db.collection('tracking');
     this.candidates = db.collection('candidates');
     this.radar = radar;
     this.live = live;
     this.fond = fond;
     this.operators = operators;
+    this.paper = paper;
     this.telegram = telegram;
     this.stopped = false;
     this.offset = 0;
@@ -116,6 +119,7 @@ export class TelegramCommands {
       { command: 'stop', description: 'Arrêter un suivi : /stop N3 ou /stop all' },
       { command: 'operateur', description: 'Usines à tokens Meteora : cycles et coupures' },
       { command: 'usines', description: 'Usines avec un cycle en cours, à suivre au choix' },
+      { command: 'papier', description: 'Paper trading : résultats et positions en cours' },
       { command: 'help', description: 'Aide' },
     ]).catch((e) => log.warn(`Telegram : menu des commandes non enregistré (${e.message})`));
     this.#loop();
@@ -188,6 +192,11 @@ export class TelegramCommands {
         this.stats.commands++;
         const html = this.operators ? formatOperators(await this.operators.snapshot()) : 'Observation des usines à tokens désactivée.';
         for (const part of splitBlocks(html.split('\n\n'))) await this.telegram.sendMessage(part, { silent: true });
+      } else if (name === '/papier') {
+        this.stats.commands++;
+        const days = Math.min(60, Math.max(1, Number(arg) || 7));
+        const parts = this.paper ? formatPaper(await this.paper.summary(days)) : ['Paper trading désactivé.'];
+        for (const part of splitBlocks(parts)) await this.telegram.sendMessage(part, { silent: true });
       } else if (name === '/usines') {
         this.stats.commands++;
         const parts = this.operators ? formatFactories(await this.operators.factories()) : ['Observation des usines à tokens désactivée.'];

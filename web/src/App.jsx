@@ -1,0 +1,222 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { LineChart, Spark } from './charts.jsx';
+
+const LABEL = { creation: 'Entrée à la création', graduation: 'Entrée à la graduation' };
+const SHORT = { creation: 'création', graduation: 'graduation' };
+const COLOR = { creation: 'var(--series-1)', graduation: 'var(--series-2)' };
+const pct = (x, d = 1) => (x == null ? '–' : `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(d)} %`);
+const sol = (x, d = 4) => (x == null ? '–' : `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(d)} SOL`);
+const short = (m) => `${m.slice(0, 4)}…${m.slice(-4)}`;
+const time = (d) => new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+const dateTime = (d) => new Date(d).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const mins = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')}`; };
+
+async function api(path) {
+  const r = await fetch(path, { cache: 'no-store' });
+  if (!r.ok) throw new Error(`${r.status}`);
+  return r.json();
+}
+
+// Résultat d'un trade : icône + signe + couleur d'état (jamais la couleur seule).
+function Result({ v, big }) {
+  if (v == null) return <span className="muted">–</span>;
+  const good = v > 0;
+  return <span className={`result ${good ? 'good' : 'bad'} ${big ? 'big' : ''}`}><span aria-hidden>{good ? '▲' : '▼'}</span>{pct(v)}</span>;
+}
+
+function Tile({ label, value, sub }) {
+  return <div className="tile"><div className="tile-label">{label}</div><div className="tile-value">{value}</div>{sub && <div className="tile-sub">{sub}</div>}</div>;
+}
+
+function stats(trades) {
+  const n = trades.length, wins = trades.filter((t) => t.pnlSol > 0).length;
+  const pnl = trades.reduce((a, t) => a + (t.pnlSol ?? 0), 0);
+  const stake = trades.reduce((a, t) => a + (t.stakeSol ?? 0), 0);
+  const rugs = trades.filter((t) => t.pnlPct <= -99.9).length;
+  return { n, wins, pnl, stake, rugs, rate: n ? (wins / n) * 100 : 0 };
+}
+
+function Summary({ trades, config, open }) {
+  const strategies = config?.strategies ?? ['creation', 'graduation'];
+  const all = stats(trades);
+  return (
+    <section className="tiles">
+      <Tile label="Résultat total" value={<span className={all.pnl >= 0 ? 'pos' : 'neg'}>{sol(all.pnl, 3)}</span>} sub={`${all.n} trades · ${pct(all.stake ? (all.pnl / all.stake) * 100 : 0)} des mises`} />
+      {strategies.map((s) => {
+        const x = stats(trades.filter((t) => t.strategy === s));
+        return <Tile key={s} label={<><i className="dot" style={{ background: COLOR[s] }} />{LABEL[s]}</>} value={<span className={x.pnl >= 0 ? 'pos' : 'neg'}>{sol(x.pnl, 3)}</span>} sub={`${x.n} trades · ${x.wins} gagnants (${x.rate.toFixed(0)} %) · ${x.rugs} rug${x.rugs > 1 ? 's' : ''}`} />;
+      })}
+      <Tile label="Positions en cours" value={open.length} sub={config ? `mise ${config.stakeSol} SOL · objectif ${pct(config.takeProfitPct, 0)} · stop ${pct(-config.stopLossPct, 0)}` : ''} />
+    </section>
+  );
+}
+
+function Cumulative({ trades, strategies }) {
+  const series = strategies.map((s) => {
+    const list = trades.filter((t) => t.strategy === s).sort((a, b) => new Date(a.closedAt) - new Date(b.closedAt));
+    let acc = 0;
+    const points = list.length ? [{ x: new Date(list[0].openedAt ?? list[0].closedAt).getTime(), y: 0 }] : [];
+    for (const t of list) { acc += t.pnlSol; points.push({ x: new Date(t.closedAt).getTime(), y: acc, t }); }
+    return { name: SHORT[s], color: COLOR[s], step: true, points };
+  });
+  return (
+    <section className="card">
+      <h2>Résultat cumulé par stratégie (SOL)</h2>
+      <LineChart series={series} height={260} xFmt={(x) => dateTime(x)} yFmt={(y) => `${y >= 0 ? '+' : '−'}${Math.abs(y).toFixed(2)}`}
+        refs={[]} tooltip={(h) => <>
+          <div className="tt-title">{dateTime(h.x)}</div>
+          {h.rows.map(({ s, p }) => <div key={s.name} className="tt-row"><i style={{ background: s.color }} />{s.name}<b>{sol(p.y, 3)}</b></div>)}
+        </>} />
+      <div className="legend">{series.map((s) => <span key={s.name}><i style={{ background: s.color }} />{s.name}</span>)}</div>
+    </section>
+  );
+}
+
+function OpenPositions({ open, config, now, onSelect }) {
+  return (
+    <section className="card">
+      <h2>Positions en cours <span className="live" aria-label="mise à jour en direct">● direct</span></h2>
+      {!open.length && <p className="muted">Aucune position ouverte. Une position s'ouvre à chaque nouveau token d'une usine suivie (/suivre_code sur Telegram).</p>}
+      <div className="open-grid">
+        {open.map((t) => (
+          <button key={t.id} className="position" onClick={() => onSelect(t.id)}>
+            <div className="pos-head">
+              <span className="strategy"><i className="dot" style={{ background: COLOR[t.strategy] }} />{SHORT[t.strategy]}</span>
+              <code>{short(t.mint)}</code>
+              <span className="muted">{t.factory}</span>
+            </div>
+            {t.status === 'pending' ? <p className="muted">Achat en attente du prochain relevé…</p> : <>
+              <div className="pos-main"><Result v={t.lastPct} big /><span className="muted">meilleur {pct(t.peakPct)}</span></div>
+              <Spark values={t.spark} tp={config.takeProfitPct} sl={config.stopLossPct} />
+              <div className="pos-foot"><span>{t.status === 'closing' ? 'vente en cours…' : t.phase ?? ''}</span><span>{mins(now - new Date(t.openedAt).getTime())}</span></div>
+            </>}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function History({ trades, onSelect, filters, setFilters, factories }) {
+  const set = (k) => (e) => setFilters({ ...filters, [k]: e.target.value });
+  const shown = trades.filter((t) => (filters.strategy === 'all' || t.strategy === filters.strategy) && (filters.factory === 'all' || t.factory === filters.factory));
+  const x = stats(shown);
+  return (
+    <section className="card">
+      <div className="history-head">
+        <h2>Historique</h2>
+        <div className="filters">
+          <select value={filters.days} onChange={set('days')} aria-label="Période">
+            <option value="1">24 h</option><option value="7">7 jours</option><option value="30">30 jours</option><option value="90">90 jours</option>
+          </select>
+          <select value={filters.strategy} onChange={set('strategy')} aria-label="Stratégie">
+            <option value="all">Toutes les entrées</option><option value="creation">Création</option><option value="graduation">Graduation</option>
+          </select>
+          <select value={filters.factory} onChange={set('factory')} aria-label="Usine">
+            <option value="all">Toutes les usines</option>{factories.map((f) => <option key={f} value={f}>{f}</option>)}
+          </select>
+        </div>
+      </div>
+      <p className="muted small">{x.n} trades · {x.wins} gagnants ({x.rate.toFixed(0)} %) · {x.rugs} rugs · <b className={x.pnl >= 0 ? 'pos' : 'neg'}>{sol(x.pnl, 3)}</b></p>
+      <div className="table-wrap">
+        <table>
+          <thead><tr><th>Vente</th><th>Token</th><th>Usine</th><th>Entrée</th><th className="num">Résultat</th><th className="num">SOL</th><th className="num">Meilleur</th><th className="num">Durée</th><th>Raison</th></tr></thead>
+          <tbody>
+            {shown.map((t) => (
+              <tr key={t.id} onClick={() => onSelect(t.id)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && onSelect(t.id)}>
+                <td>{dateTime(t.closedAt)}</td>
+                <td><code>{short(t.mint)}</code></td>
+                <td>{t.factory}</td>
+                <td><i className="dot" style={{ background: COLOR[t.strategy] }} />{SHORT[t.strategy]}</td>
+                <td className="num"><Result v={t.pnlPct} /></td>
+                <td className="num">{sol(t.pnlSol)}</td>
+                <td className="num">{pct(t.peakPct)}</td>
+                <td className="num">{t.holdMin?.toFixed(1)} min</td>
+                <td className="reason">{t.exitReason}</td>
+              </tr>
+            ))}
+            {!shown.length && <tr><td colSpan="9" className="muted">Aucun trade terminé sur cette période.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function Detail({ id, config, onClose, live }) {
+  const [t, setT] = useState(null);
+  useEffect(() => {
+    let stop = false;
+    const load = () => api(`/api/trade/${encodeURIComponent(id)}`).then((x) => !stop && setT(x)).catch(() => {});
+    load();
+    const timer = live ? setInterval(load, 2000) : null;
+    return () => { stop = true; clearInterval(timer); };
+  }, [id, live]);
+  useEffect(() => { const k = (e) => e.key === 'Escape' && onClose(); window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [onClose]);
+  const start = t?.openedAt ? new Date(t.openedAt).getTime() : 0;
+  const pts = (t?.series ?? []).map((p) => ({ x: (p.t - start) / 60000, y: p.p, ph: p.ph }));
+  // Zones « pool final » (après la graduation) en fond.
+  const bands = [];
+  for (let i = 0; i < pts.length; i++) if (pts[i].ph === 'f' && (i === 0 || pts[i - 1].ph !== 'f')) { let j = i; while (j + 1 < pts.length && pts[j + 1].ph !== 'c') j++; bands.push({ from: pts[i].x, to: pts[j].x }); }
+  const last = pts.at(-1);
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Détail du trade">
+        <button className="close" onClick={onClose} aria-label="Fermer">×</button>
+        {!t ? <p className="muted">Chargement…</p> : <>
+          <h2><i className="dot" style={{ background: COLOR[t.strategy] }} />{LABEL[t.strategy]} · usine {t.factory}</h2>
+          <p className="mint"><code>{t.mint}</code> <a href={`https://dexscreener.com/solana/${t.mint}`} target="_blank" rel="noreferrer">DexScreener ↗</a> <a href={`https://solscan.io/token/${t.mint}`} target="_blank" rel="noreferrer">Solscan ↗</a></p>
+          <div className="tiles small">
+            <Tile label={t.status === 'closed' ? 'Résultat' : 'Valeur actuelle'} value={<Result v={t.status === 'closed' ? t.pnlPct : t.lastPct} big />} sub={t.status === 'closed' ? sol(t.pnlSol) : t.status} />
+            <Tile label="Meilleur moment" value={pct(t.peakPct)} />
+            <Tile label="Achat" value={t.openedAt ? time(t.openedAt) : '–'} sub={t.entryPhase ?? ''} />
+            <Tile label={t.status === 'closed' ? 'Durée' : 'Depuis'} value={t.status === 'closed' ? `${t.holdMin?.toFixed(1)} min` : t.openedAt ? mins(Date.now() - start) : '–'} sub={t.exitReason ?? ''} />
+          </div>
+          <h3>Valeur de la position, en % de la mise (frais et impact de prix compris)</h3>
+          <LineChart series={[{ name: 'position', color: COLOR[t.strategy], points: pts }]} height={280} endLabels={false}
+            xFmt={(x) => `${x.toFixed(1)} min`} yFmt={(y) => pct(y, 0)} bands={bands}
+            refs={config ? [{ y: config.takeProfitPct, label: `objectif ${pct(config.takeProfitPct, 0)}`, kind: 'good' }, { y: -config.stopLossPct, label: `stop ${pct(-config.stopLossPct, 0)}`, kind: 'critical' }] : []}
+            markers={last && t.status === 'closed' ? [{ x: last.x, y: last.y, color: last.y > 0 ? 'var(--good)' : 'var(--critical)' }] : []}
+            tooltip={(h) => { const p = h.rows[0].p; return <><div className="tt-title">{p.x.toFixed(2)} min après l'achat</div><div className="tt-row">{p.ph === 'c' ? 'sur la courbe' : p.ph === 'f' ? 'pool final' : 'vente'}<b>{pct(p.y)}</b></div></>; }} />
+          {bands.length > 0 && <p className="muted small"><span className="band-key" /> zone grisée : pool final (après la graduation)</p>}
+        </>}
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  const [state, setState] = useState(null);
+  const [history, setHistory] = useState([]);
+  const [error, setError] = useState(null);
+  const [now, setNow] = useState(Date.now());
+  const [selected, setSelected] = useState(null);
+  const [filters, setFilters] = useState({ days: '7', strategy: 'all', factory: 'all' });
+
+  const loadState = useCallback(() => api('/api/state').then((s) => { setState(s); setError(null); }).catch((e) => setError(e.message)), []);
+  const loadHistory = useCallback(() => api(`/api/history?days=${filters.days}`).then((h) => setHistory(h.trades)).catch((e) => setError(e.message)), [filters.days]);
+  useEffect(() => { loadState(); const t = setInterval(loadState, 2000); return () => clearInterval(t); }, [loadState]);
+  useEffect(() => { loadHistory(); const t = setInterval(loadHistory, 15000); return () => clearInterval(t); }, [loadHistory]);
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  // Une position qui disparaît des positions en cours vient d'être vendue : recharger l'historique.
+  const openIds = (state?.open ?? []).map((t) => t.id).join();
+  useEffect(() => { loadHistory(); }, [openIds, loadHistory]);
+
+  const factories = useMemo(() => [...new Set(history.map((t) => t.factory))].sort(), [history]);
+  const open = state?.open ?? [];
+  const isOpen = open.some((t) => t.id === selected);
+
+  return (
+    <div className="app">
+      <header>
+        <h1>Paper trading · usines à tokens</h1>
+        <span className="muted small">Positions simulées sur les prix on-chain, sans argent{error ? <b className="neg"> · connexion perdue ({error})</b> : ''}</span>
+      </header>
+      <Summary trades={history} config={state?.config} open={open} />
+      {state && <OpenPositions open={open} config={state.config} now={now} onSelect={setSelected} />}
+      <Cumulative trades={history} strategies={state?.config?.strategies ?? ['creation', 'graduation']} />
+      <History trades={history} onSelect={setSelected} filters={filters} setFilters={setFilters} factories={factories} />
+      {selected && <Detail id={selected} config={state?.config} live={isOpen} onClose={() => setSelected(null)} />}
+    </div>
+  );
+}

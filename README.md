@@ -208,3 +208,23 @@ Observation d'un schéma repéré le 2026-12-08 sur la bonding curve de **Meteor
 - **Cycles morts sans retrait de liquidité** : sur la courbe, si le SOL du pool tombe sous la moitié de son maximum, l'usine a revendu (🔴 coupure « vente sur la courbe ») ; si le prix ne bouge plus pendant 30 min, le token est abandonné (⚪ fin du suivi, hors statistiques de coupure). Réglages `curveDumpRatio`, `moveRatio`, `staleMin`.
 - Collections `operator_launches` (un document par cycle, avec la série des relevés) et `operator_executors`. Commande **`/operateur`** : cycles en cours, coupure médiane sur 24 h et 7 j, derniers cycles, exécutants suivis. Option `--no-operators`.
 - Le radar de narratives n'est pas concerné : il ne lit que les tokens pump.fun (PumpPortal), et ces tokens sont lancés sur Meteora.
+
+### Paper trading sur les usines suivies (`src/operators/paper.js`, `config/trading.json`)
+
+Positions **simulées** (aucun argent) sur les usines suivies avec `/suivre_code`, pour voir ce que donnerait une prise de position en conditions réelles. Deux stratégies tournent en parallèle pour les comparer :
+
+- **création** : achat dès l'alerte 🏭, sur la courbe ;
+- **graduation** : achat dès l'alerte 🎓, sur le pool final.
+
+Mise 0,1 SOL, vente à **+20 %**, stop à **−15 %**, sécurité à 60 min. Les prix sont lus on-chain toutes les 2 s (pool DBC, puis pool final après la graduation). Exécution réaliste : l'ordre est rempli au relevé suivant le signal (délai de réaction), avec l'impact de prix d'un pool à produit constant, 1 % de frais par opération et 0,0005 SOL de frais réseau. Un aller-retour à prix constant coûte environ 4,7 % : +20 % net demande une hausse du prix d'environ 26 %. Si l'usine vide le pool avant la vente, la position est perdue (−100 %).
+
+Messages 📝 (silencieux, en réponse à l'alerte) à l'achat et à la vente ; **`/papier [jours]`** : résultats par stratégie et par usine, positions en cours, dernières ventes. Collection `paper_trades`. Option `--no-paper`. Le trading réel n'est pas branché.
+
+### Interface web du paper trading (`web/`, `src/web/server.js`)
+
+Page React pour suivre les positions en direct (rafraîchie toutes les 2 s, mini-courbe avec objectif et stop), le résultat cumulé par stratégie, et l'historique filtrable (période, stratégie, usine). Un clic sur un trade ouvre sa courbe complète (valeur de la position en % de la mise, zone « pool final » après la graduation).
+
+- Le bot sert la page et une API JSON (`/api/state`, `/api/history?days=`, `/api/trade/:id`) sur le port `PORT` (fourni par Railway, 8080 par défaut).
+- **Mot de passe obligatoire** : variable `WEB_PASSWORD` (authentification HTTP Basic, nom d'utilisateur libre). Sans elle, l'interface ne démarre pas. `/health` reste ouvert.
+- Sur Railway : ajouter `WEB_PASSWORD` dans les variables, puis Settings → Networking → Generate Domain.
+- `npm run build` construit la page dans `web/dist` (non versionné ; Railway lance le build automatiquement). `npm run web:dev` pour la développer (API relayée vers le port 8080). Option `--no-web`.

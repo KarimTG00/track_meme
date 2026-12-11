@@ -1,0 +1,18 @@
+{
+  "_comment": "Prise de position automatique sur les usines à tokens suivies (/suivre_code). Le papier simule les achats et les ventes sur les vrais prix on-chain, sans argent. Le réel n'est pas encore branché.",
+  "paper": {
+    "enabled": true,
+    "_strategies": "creation : achat dès l'alerte 🏭 (sur la courbe) ; graduation : achat dès l'alerte 🎓 (pool final). Les deux tournent en parallèle pour les comparer.",
+    "strategies": ["creation", "graduation"],
+    "stakeSol": 0.1,
+    "takeProfitPct": 20,
+    "stopLossPct": 15,
+    "_maxHoldMin": "Sécurité : vente au prix du moment si ni l'objectif ni le stop ne sont touchés après ce délai.",
+    "maxHoldMin": 60,
+    "_execution": "Ordre exécuté au relevé suivant le signal (tickSec, délai de réaction), avec l'impact de prix d'un pool à produit constant sur le SOL du pool, feePct de frais par opération et txCostSol de frais réseau par transaction. Pool vidé (rug) avant la vente : position perdue.",
+    "tickSec": 2,
+    "feePct": 1,
+    "txCostSol": 0.0005,
+    "rugPoolSol": 0.5
+  }
+}

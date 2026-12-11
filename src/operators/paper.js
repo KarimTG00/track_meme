@@ -1,0 +1,198 @@
+// Paper trading sur les usines à tokens suivies : positions simulées sur les vrais prix on-chain, sans argent.
+// Deux stratégies en parallèle : achat à la création (alerte 🏭, sur la courbe) et achat à la graduation (alerte 🎓, pool final).
+// Sorties : objectif (+takeProfitPct), stop (-stopLossPct), durée maximale, ou pool vidé par l'usine (position perdue).
+// Exécution réaliste : l'ordre est rempli au relevé suivant le signal (délai de réaction), avec l'impact de prix
+// d'un pool à produit constant (SOL du pool), des frais par opération et des frais réseau.
+import { readFileSync } from 'node:fs';
+import { log } from '../lib/logger.js';
+import { decodePool, decodeDamm, tokenAmount, priceOf } from './watch.js';
+
+export const tradingConfig = JSON.parse(readFileSync(new URL('../../config/trading.json', import.meta.url), 'utf8'));
+const P = tradingConfig.paper;
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const pct = (x) => `${x >= 0 ? '+' : ''}${x.toFixed(1)} %`;
+const sol = (x) => `${x >= 0 ? '+' : ''}${x.toFixed(4)} SOL`;
+const round = (x) => Math.round(x * 100) / 100;
+const LABEL = { creation: 'création', graduation: 'graduation' };
+
+// Produit constant : SOL reçu en vendant pour une valeur v (au prix affiché) dans un pool de R SOL, et l'inverse à l'achat.
+export const buyTokens = (spendSol, price, R) => (spendSol / price) * (R / (R + spendSol));
+export const sellSol = (tokens, price, R) => { const v = tokens * price; return (R * v) / (R + v); };
+
+export class PaperTrader {
+  constructor(db, watch, { telegram = null, collection = 'paper_trades', config = P } = {}) {
+    this.trades = db.collection(collection);
+    this.watch = watch;
+    this.telegram = telegram;
+    this.C = config;
+    this.open = new Map(); // _id -> position ouverte ou en attente
+    this.stats = { opened: 0, closed: 0, errors: 0 };
+  }
+
+  static async ensureIndexes(db, collection = 'paper_trades') {
+    await db.collection(collection).createIndexes([{ key: { status: 1 } }, { key: { openedAt: -1 } }]);
+  }
+
+  async start() {
+    for (const t of await this.trades.find({ status: { $in: ['pending', 'open', 'closing'] } }).toArray()) this.open.set(t._id, t);
+    this.timer = setInterval(() => this.tick().catch((e) => { this.stats.errors++; log.warn(`Papier : relevé en échec (${e.message})`); }), this.C.tickSec * 1000);
+    log.info(`Papier : ${this.open.size} position(s) reprise(s), stratégies ${this.C.strategies.join(', ')}`);
+  }
+
+  stop() { clearInterval(this.timer); }
+
+  // Signal de l'observation des usines (usine suivie) : 'creation' ou 'graduation'.
+  async onSignal(kind, c, now = Date.now()) {
+    if (!this.C.enabled || !this.C.strategies.includes(kind)) return null;
+    const _id = `${kind}:${c._id}`;
+    if (this.open.has(_id) || await this.trades.findOne({ _id }, { projection: { _id: 1 } })) return null;
+    const t = {
+      _id, strategy: kind, mint: c._id, config: c.config, pool: c.pool, dammPool: c.dammPool ?? null, solVault: c.solVault ?? null,
+      decimals: c.decimals, alertMessageId: c.messageId ?? null, signalAt: new Date(now), status: 'pending', stakeSol: this.C.stakeSol,
+    };
+    await this.trades.insertOne(t);
+    this.open.set(_id, t);
+    return t;
+  }
+
+  // Coupure vue par l'observation : relevé immédiat des positions du token (sans attendre le prochain).
+  async onCut(c) {
+    if ([...this.open.values()].some((t) => t.mint === c._id)) await this.tick().catch(() => {});
+  }
+
+  // Prix et SOL du pool où se négocie le token en ce moment (courbe, puis pool final après la graduation).
+  async #quotes(list) {
+    for (const t of list) {
+      const c = this.watch?.active?.get(t.mint);
+      if (c?.dammPool && !t.dammPool) { t.dammPool = c.dammPool; t.solVault = c.solVault; }
+    }
+    const addrs = [...new Set(list.flatMap((t) => (t.dammPool ? [t.dammPool, t.solVault] : [t.pool])))];
+    const acc = new Map();
+    for (let i = 0; i < addrs.length; i += 100) {
+      const chunk = addrs.slice(i, i + 100);
+      const r = await this.watch.rpc('getMultipleAccounts', [chunk, { encoding: 'base64', commitment: 'confirmed' }]);
+      (r?.value ?? []).forEach((v, k) => { if (v) acc.set(chunk[k], Buffer.from(v.data[0], 'base64')); });
+    }
+    const out = new Map();
+    for (const t of list) {
+      if (t.dammPool) {
+        const pb = acc.get(t.dammPool), vb = acc.get(t.solVault);
+        if (!pb || !vb) continue;
+        const d = decodeDamm(pb);
+        const R = tokenAmount(vb) / 1e9;
+        out.set(t._id, { price: priceOf(d.sqrt, t.decimals), R, dead: d.liquidity === 0n || R < this.C.rugPoolSol, phase: 'pool final' });
+      } else {
+        const b = acc.get(t.pool);
+        if (!b) continue;
+        const p = decodePool(b);
+        if (p.migrated) continue; // graduation en cours : pool final pas encore connu
+        out.set(t._id, { price: priceOf(p.sqrt, t.decimals), R: p.quoteSol, dead: p.quoteSol < this.C.rugPoolSol, phase: 'courbe' });
+      }
+    }
+    return out;
+  }
+
+  async tick(now = Date.now()) {
+    if (!this.open.size || this.busy) return;
+    this.busy = true;
+    try {
+      const list = [...this.open.values()];
+      const q = await this.#quotes(list);
+      for (const t of list) {
+        const m = q.get(t._id);
+        if (!m) continue;
+        if (t.status === 'pending') await this.#fillBuy(t, m, now);
+        else if (t.status === 'closing') await this.#fillSell(t, m, now);
+        else if (t.status === 'open') await this.#check(t, m, now);
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async #fillBuy(t, m, now) {
+    if (m.dead) return this.#finish(t, { now, reason: 'pool vidé avant l\'achat', solOut: t.stakeSol, cancelled: true });
+    const spend = t.stakeSol * (1 - this.C.feePct / 100) - this.C.txCostSol;
+    const tokens = buyTokens(spend, m.price, m.R);
+    const startPct = (this.#value({ tokens }, m) / t.stakeSol - 1) * 100;
+    Object.assign(t, { status: 'open', openedAt: new Date(now), entryPrice: t.stakeSol / tokens, quotePrice: m.price, tokens, entryPhase: m.phase, peakPct: startPct, lastPct: startPct, series: [{ t: now, p: round(startPct), ph: m.phase === 'courbe' ? 'c' : 'f' }], ticks: 0 });
+    await this.trades.updateOne({ _id: t._id }, { $set: { status: t.status, openedAt: t.openedAt, entryPrice: t.entryPrice, quotePrice: t.quotePrice, tokens, entryPhase: m.phase, peakPct: startPct, lastPct: startPct, series: t.series } });
+    this.stats.opened++;
+    log.info(`Papier : achat ${t._id} à ${m.price.toExponential(3)} (${m.phase})`);
+    await this.#send(`📝 <b>Papier · achat (${LABEL[t.strategy]})</b> <code>${esc(t.mint)}</code>\n${t.stakeSol} SOL sur ${m.phase === 'courbe' ? 'la courbe' : 'le pool final'} · pool ${m.R.toFixed(1)} SOL · objectif ${pct(this.C.takeProfitPct)}, stop ${pct(-this.C.stopLossPct)}`, t);
+  }
+
+  // Valeur de la position si on vendait maintenant (impact de prix et frais compris), en % de la mise.
+  #value(t, m) {
+    if (m.dead) return 0;
+    return sellSol(t.tokens, m.price, m.R) * (1 - this.C.feePct / 100) - this.C.txCostSol;
+  }
+
+  async #check(t, m, now) {
+    const v = this.#value(t, m);
+    const p = (v / t.stakeSol - 1) * 100;
+    t.lastPct = p;
+    t.phase = m.phase;
+    if (p > t.peakPct) t.peakPct = p;
+    (t.series ??= []).push({ t: now, p: round(p), ph: m.phase === 'courbe' ? 'c' : 'f' });
+    if (t.series.length > 1800) t.series.splice(0, t.series.length - 1800);
+    if ((t.ticks = (t.ticks ?? 0) + 1) % 5 === 0) await this.trades.updateOne({ _id: t._id }, { $set: { lastPct: p, peakPct: t.peakPct, series: t.series } });
+    let reason = null;
+    if (m.dead) { t.series.push({ t: now, p: -100, ph: 'f' }); return this.#finish(t, { now, reason: 'pool vidé par l\'usine (rug)', solOut: 0 }); }
+    if (p >= this.C.takeProfitPct) reason = `objectif ${pct(this.C.takeProfitPct)} atteint`;
+    else if (p <= -this.C.stopLossPct) reason = `stop ${pct(-this.C.stopLossPct)} touché`;
+    else if (now - new Date(t.openedAt).getTime() > this.C.maxHoldMin * 60_000) reason = `durée maximale (${this.C.maxHoldMin} min)`;
+    if (!reason) return;
+    // L'ordre de vente part maintenant et sera rempli au relevé suivant (délai de réaction).
+    Object.assign(t, { status: 'closing', exitSignalAt: new Date(now), exitReason: reason, signalPct: p });
+    await this.trades.updateOne({ _id: t._id }, { $set: { status: 'closing', exitSignalAt: t.exitSignalAt, exitReason: reason, signalPct: p, peakPct: t.peakPct } });
+  }
+
+  async #fillSell(t, m, now) {
+    if (m.dead) return this.#finish(t, { now, reason: `${t.exitReason}, mais pool vidé avant la vente (rug)`, solOut: 0 });
+    return this.#finish(t, { now, reason: t.exitReason, solOut: Math.max(0, this.#value(t, m)) });
+  }
+
+  async #finish(t, { now, reason, solOut, cancelled = false }) {
+    const pnlSol = solOut - t.stakeSol;
+    if (!cancelled) (t.series ??= []).push({ t: now, p: round((pnlSol / t.stakeSol) * 100), ph: 'x' });
+    const set = { status: cancelled ? 'cancelled' : 'closed', closedAt: new Date(now), exitReason: reason, solOut, pnlSol, pnlPct: (pnlSol / t.stakeSol) * 100, peakPct: t.peakPct ?? 0, series: t.series ?? [], holdMin: t.openedAt ? (now - new Date(t.openedAt).getTime()) / 60000 : 0 };
+    Object.assign(t, set);
+    this.open.delete(t._id);
+    await this.trades.updateOne({ _id: t._id }, { $set: set });
+    if (cancelled) return t;
+    this.stats.closed++;
+    log.info(`Papier : vente ${t._id} ${pct(set.pnlPct)} (${reason})`);
+    const icon = pnlSol > 0 ? '🟢' : '🔴';
+    await this.#send(`📝 ${icon} <b>Papier · vente (${LABEL[t.strategy]})</b> <code>${esc(t.mint)}</code>\n<b>${pct(set.pnlPct)}</b> (${sol(pnlSol)}) en ${set.holdMin.toFixed(1)} min · ${esc(reason)} · meilleur moment ${pct(set.peakPct)}`, t);
+    return t;
+  }
+
+  async #send(html, t) {
+    if (!this.telegram) return;
+    await this.telegram.sendMessage(html, { silent: true, replyTo: t.alertMessageId }).catch((e) => log.warn(`Papier : message non envoyé (${e.message})`));
+  }
+
+  // Bilan pour /papier : par stratégie et par usine, positions en cours et dernières ventes.
+  async summary(days = 7, now = Date.now()) {
+    const docs = await this.trades.find({ status: 'closed', closedAt: { $gte: new Date(now - days * 86400_000) } }).sort({ closedAt: -1 }).toArray();
+    const group = (arr, key) => {
+      const g = new Map();
+      for (const d of arr) { const k = key(d); const x = g.get(k) ?? { n: 0, wins: 0, pnl: 0, rugs: 0 }; x.n++; if (d.pnlSol > 0) x.wins++; if (d.solOut === 0) x.rugs++; x.pnl += d.pnlSol; g.set(k, x); }
+      return g;
+    };
+    return { days, byStrategy: group(docs, (d) => d.strategy), byFactory: group(docs, (d) => `${d.strategy}|${d.config.slice(0, 8).toLowerCase()}`), open: [...this.open.values()], recent: docs.slice(0, 8), config: this.C };
+  }
+}
+
+export function formatPaper(s, now = Date.now()) {
+  const line = (label, x) => `${label} : ${x.n} trade(s), ${x.wins} gagnant(s) (${Math.round((x.wins / x.n) * 100)} %), ${x.rugs} rug(s) · <b>${sol(x.pnl)}</b> (${pct((x.pnl / (x.n * s.config.stakeSol)) * 100)} de la mise)`;
+  const blocks = [`📝 <b>Paper trading</b> sur ${s.days} j · mise ${s.config.stakeSol} SOL · objectif ${pct(s.config.takeProfitPct)} · stop ${pct(-s.config.stopLossPct)}`];
+  const strat = [...s.byStrategy.entries()];
+  blocks.push(strat.length ? strat.map(([k, x]) => line(`<b>Entrée ${LABEL[k]}</b>`, x)).join('\n') : 'Aucun trade terminé pour l\'instant.');
+  const fac = [...s.byFactory.entries()].sort((a, b) => b[1].n - a[1].n);
+  if (fac.length) blocks.push('<b>Par usine</b>\n' + fac.map(([k, x]) => { const [st, code] = k.split('|'); return line(`• ${code} (${LABEL[st]})`, x); }).join('\n'));
+  if (s.open.length) blocks.push(`<b>En cours (${s.open.length})</b>\n` + s.open.map((t) => `• <code>${esc(t.mint)}</code> (${LABEL[t.strategy]}) ${t.status === 'pending' ? 'achat en attente' : `${pct(t.lastPct ?? 0)}, meilleur ${pct(t.peakPct ?? 0)}`}`).join('\n'));
+  if (s.recent.length) blocks.push('<b>Dernières ventes</b>\n' + s.recent.map((d) => `• <code>${esc(d.mint)}</code> (${LABEL[d.strategy]}) <b>${pct(d.pnlPct)}</b> · ${esc(d.exitReason)} · ${d.holdMin.toFixed(1)} min`).join('\n'));
+  return blocks;
+}

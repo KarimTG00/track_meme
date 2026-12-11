@@ -101,6 +101,9 @@ Usines à tokens Meteora (depuis le 9/12)
   Les tokens sont désignés par leur adresse.
 - Graduation 🎓 annoncée en direct pour les usines suivies, avec le temps
   habituel de l'usine avant la coupure (hz7rsxte : environ 2 à 5 min).
+- Paper trading (sans argent) sur les usines suivies : achat simulé de
+  0,1 SOL à la création et à la graduation, vente à +20 % ou stop à -15 %.
+  Résultats avec /papier. Le trading réel viendra après.
 
 2. LA STRATÉGIE
 ---------------

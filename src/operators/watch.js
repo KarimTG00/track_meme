@@ -32,7 +32,7 @@ export function b58(buf) {
 const u64 = (b, o) => b.readBigUInt64LE(o);
 const u128 = (b, o) => b.readBigUInt64LE(o) + (b.readBigUInt64LE(o + 8) << 64n);
 const key = (b, o) => b58(b.subarray(o, o + 32));
-const priceOf = (sqrt, decimals) => (Number(sqrt) / 2 ** 64) ** 2 * 10 ** (decimals - 9); // SOL par token
+export const priceOf = (sqrt, decimals) => (Number(sqrt) / 2 ** 64) ** 2 * 10 ** (decimals - 9); // SOL par token
 
 export function decodeConfig(b) {
   const supply = Number(u64(b, 344));
@@ -331,6 +331,7 @@ export class OperatorWatch {
     }
     await this.launches.insertOne(c);
     this.active.set(mint, c);
+    await this.paper?.onSignal('creation', c).catch((e) => log.warn(`Papier : signal de création en échec (${e.message})`));
     log.notice(`Usine à tokens : nouveau lancement ${c.symbol ? `$${c.symbol} ` : ''}${mint} par ${creator}${newExecutor ? ' (nouvel exécutant)' : ''}`);
     return c;
   }
@@ -486,6 +487,7 @@ export class OperatorWatch {
     Object.assign(c, set);
     this.stats.cuts++;
     if (!c.followed) return c;
+    await this.paper?.onCut(c);
     if (this.telegram) {
       const stats = await this.history(7, Date.now(), true, c.config);
       await this.telegram.sendMessage(formatCut(c, stats), { replyTo: c.messageId }).catch((e) => log.warn(`Usines à tokens : message de coupure non envoyé (${e.message})`));
@@ -627,7 +629,9 @@ export class OperatorWatch {
     if (c.migrationPrice) c.lastPrice = c.migrationPrice;
     log.notice(`Usines à tokens : graduation de ${c._id} après ${((new Date(c.migratedAt) - new Date(c.createdAt)) / 60000).toFixed(1)} min`);
     await this.launches.updateOne({ _id: c._id }, { $set: { graduated: true, migrationPrice: c.migrationPrice ?? null, poolSol: c.poolSol, maxPoolSol: c.maxPoolSol } });
-    if (!c.followed || !this.telegram) return;
+    if (!c.followed) return;
+    await this.paper?.onSignal('graduation', c).catch((e) => log.warn(`Papier : signal de graduation en échec (${e.message})`));
+    if (!this.telegram) return;
     const stats = await this.history(7, now, true, c.config);
     await this.telegram.sendMessage(formatGraduation(c, stats, now), { replyTo: c.messageId }).catch((e) => log.warn(`Usines à tokens : graduation non envoyée (${e.message})`));
   }

@@ -9,6 +9,8 @@
   },
   "scripts": {
     "start": "node --no-deprecation src/index.js",
+    "build": "vite build web",
+    "web:dev": "vite web",
     "tokens": "node --no-deprecation src/index.js --only=tokens",
     "news": "node --no-deprecation src/index.js --only=news",
     "collect:dry": "node --no-deprecation src/index.js --only=tokens --dry-run",
@@ -26,8 +28,12 @@
     "narratives:results": "node --no-deprecation scripts/narrative-results.js"
   },
   "dependencies": {
+    "@vitejs/plugin-react": "^5.2.0",
     "groq-sdk": "^1.6.0",
     "mongodb": "^7.10.0",
-    "rss-parser": "^3.13.0"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "rss-parser": "^3.13.0",
+    "vite": "^7.3.8"
   }
 }
