@@ -64,6 +64,7 @@ Repérer les actus chaudes, les faire analyser par une IA (score et tickers prob
 - [ ] Après quelques jours : `npm run narratives:results` (groupes 🔥 confirmées / ⏳ concentrées sans actu) pour voir si l'actu améliore vraiment le résultat
 
 ### Usines à tokens : à surveiller
+- [ ] Variantes papier « silence » : après une trentaine de tokens, comparer `silence-1s` / `2s` / `3s` dans `/papier`, l'avance médiane et les faux signaux. Pas de réel avant d'avoir mesuré le délai d'une vraie vente
 - [ ] Après 1 à 2 semaines : regarder dans `operator_launches` si la coupure suit un seuil (SOL dans le pool, durée, pic). Sinon, s'en tenir à l'écart
 - [ ] Vérifier que les alertes 🏭 n'attrapent pas d'autres plateformes (empreinte : `config/operators.json`, section `fingerprint`)
 - [ ] Quota Helius : ~1 à 2 notifications/s sur le WebSocket, quelques requêtes par création et par cycle suivi
@@ -135,7 +136,8 @@ src/
   telegram/commands.js       commandes /recap [heures], /narratives, /fond, /suivis, /stop, /operateur, /usines, /suivre_, /oublier_ et /help (getUpdates, chat autorisé seulement)
   tracking/tracker.js        étape 6 : suivi du market cap des alertes et des témoins (collection tracking), réponses Telegram à +1 h et +6 h
   study/token-study.js       étude de TOUS les nouveaux tokens pump.fun (collection token_study) : multiples, holders, instantanés
-  operators/paper.js         paper trading sur les usines suivies : entrée à la création ou à la graduation, sortie +20 % / stop −15 %, /papier
+  operators/paper.js         paper trading sur les usines suivies : variantes de config/trading.json (paliers, suiveur, silence), /papier
+  operators/poolfeed.js      écoute en direct des pools finaux (WebSocket) pour les variantes « silence »
   operators/watch.js         usines à tokens Meteora DBC : détection par empreinte (WebSocket Helius), suivi des cycles, coupures, /operateur
   narratives/radar.js        radar de narratives : mots des noms de tokens qui accélèrent (créateurs distincts, argent qui suit, actus liées), alertes, collection narratives
 config/
@@ -159,6 +161,12 @@ scripts/
 ```
 
 ## Journal des modifications
+
+### 2026-12-12
+- **Variantes papier « silence »** (demande de l'utilisateur) : `src/operators/poolfeed.js` (accountSubscribe en `processed` sur le pool final, slotSubscribe comme battement : une connexion figée ne compte pas comme un silence) et `silence-1s` / `2s` / `3s` dans `config/trading.json` (2rzaqpgs seulement ; achat 30 s après la graduation, vente après 1,7 s sans échange, ordres remplis en 1, 2 ou 3 s). Champ `silence` sur le trade (durée, avance sur le retrait `leadMs`, `resumed` si faux signal), écoute gardée 60 s après la vente pour mesurer l'avance. Affichage dans `/papier` et l'interface (8 couleurs validées). Testé : silence puis retrait, faux signal, connexion figée, coupure, redémarrage pendant une vente, retrait avant l'achat ; variantes à paliers inchangées. En direct sur un vrai pool (HmLH, lecture seule) : silence de 10,1 s avant le retrait, aucune pause de plus de 1,7 s avant.
+- **Analyse des portefeuilles de `2rzaqpgs`** (demande de l'utilisateur, lecture seule, aucun code modifié ; 45 tokens + 7 hors échantillon initial) : 443 portefeuilles fixes font presque tous les échanges, les portefeuilles extérieurs sont quasi absents. Ils ne vendent pas avant le retrait (part des ventes stable, ~50 %) mais **cessent d'échanger juste avant** : silence final médian de 24 slots (~5 s, slot mesuré à 0,21 s), 8 à 73 slots. Ils revendent leurs tokens après le retrait.
+- **Rejeu, entrée 30 s après la graduation, vente après 8 slots (~1,7 s) sans échange**, mise 0,1 SOL, 45 trades : +1,09 SOL si la vente passe en ~1 s, +0,49 en ~2 s, −0,51 en ~3 s. Tout dépend de la vitesse ; un relevé toutes les 2 s est trop lent.
+- **Corrections d'analyses précédentes** : le pool vaut ~11,5 SOL à la graduation pour tous les tokens ; les « ~28 SOL » venaient d'un `ADD_LIQUIDITY` du créateur (29 tokens sur 42, ~1 min après en médiane), donc le filtre « gros pool à la graduation » était biaisé. `operator_launches.poolSol` est la dernière valeur relevée, pas celle de la graduation.
 
 ### 2026-12-09
 - **Analyse d'un opérateur Meteora** (demande de l'utilisateur, lecture seule, scripts dans le scratchpad) : `BmPaFp…koh` (exécutant du 8/12) lance un token toutes les ~20 min sur la courbe Meteora DBC (config `5Hobdq…` : 11 SOL, 9 % de l'offre en vente, 89 % de la liquidité au créateur, 900 M de tokens restants pour `HMfHcR…`), achète 10,45 SOL dans le bloc de création, distribue le token à 101 portefeuilles qui font du volume, puis vend et retire la liquidité. 36 cycles le 8/12 : coupure médiane 21 min (8,5 à 51 min), environ 94 SOL de gain sur la liquidité. Exécutants successifs depuis le 27/11 (`7KSSDj`, `9rFByn`, `577u6W`, `wbn8ic`, `AWYFUri`, `BmPaFp`, puis `2FUeCW` le 9/12), reliés par des portefeuilles relais à une seule transaction.

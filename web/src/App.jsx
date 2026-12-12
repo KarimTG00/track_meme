@@ -3,7 +3,7 @@ import { LineChart, Spark } from './charts.jsx';
 
 // Variantes (config du bot) : couleur selon leur ordre dans la config, fixe quel que soit le filtre.
 let VARS = new Map();
-const setVariants = (list = []) => { VARS = new Map(list.map((v, i) => [v.id, { ...v, color: `var(--series-${Math.min(i + 1, 5)})` }])); };
+const setVariants = (list = []) => { VARS = new Map(list.map((v, i) => [v.id, { ...v, color: `var(--series-${Math.min(i + 1, 8)})` }])); };
 const vlabel = (id) => VARS.get(id)?.label ?? id;
 const vcolor = (id) => VARS.get(id)?.color ?? 'var(--text-2)';
 const rulesOf = (t) => t.rules ?? VARS.get(t.variant) ?? {};
@@ -13,6 +13,7 @@ const rulesText = (r) => [
   r.takeProfitPct != null && `objectif ${pct(r.takeProfitPct, 0)}`,
   r.stopLossPct != null && `stop ${pct(-r.stopLossPct, 0)}`,
   r.noGradMin && `sortie sans graduation après ${r.noGradMin} min`,
+  r.silenceMs && `achat ${r.entryDelaySec} s après la graduation, vente après ${(r.silenceMs / 1000).toFixed(1).replace('.', ',')} s sans échange sur le pool, ordres remplis en ${r.execSec} s`,
 ].filter(Boolean).join(' · ');
 // Niveaux à tracer : paliers et éventuels objectif / stop.
 const levels = (r) => [...(r.ladder ?? []).map((l) => ({ y: l.at, label: `palier ${pct(l.at, 0)}`, kind: 'good' })), ...(r.takeProfitPct != null ? [{ y: r.takeProfitPct, label: `objectif ${pct(r.takeProfitPct, 0)}`, kind: 'good' }] : []), ...(r.stopLossPct != null ? [{ y: -r.stopLossPct, label: `stop ${pct(-r.stopLossPct, 0)}`, kind: 'critical' }] : [])];
@@ -192,6 +193,7 @@ function Detail({ id, onClose, live }) {
             markers={[...(t.sells ?? []).map((x) => { const near = pts.reduce((b, p) => (Math.abs(p.x - (x.t - start) / 60000) < Math.abs(b.x - (x.t - start) / 60000) ? p : b), pts[0]); return near && { x: near.x, y: near.y, color: 'var(--good)' }; }).filter(Boolean), ...(last && t.status === 'closed' ? [{ x: last.x, y: last.y, color: last.y > 0 ? 'var(--good)' : 'var(--critical)' }] : [])]}
             tooltip={(h) => { const p = h.rows[0].p; return <><div className="tt-title">{p.x.toFixed(2)} min après l'achat</div><div className="tt-row">{p.ph === 'c' ? 'sur la courbe' : p.ph === 'f' ? 'pool final' : 'vente'}<b>{pct(p.y)}</b></div></>; }} />
           {(t.sells ?? []).length > 0 && <p className="muted small">Ventes partielles (points verts) : {t.sells.map((x) => `${Math.round(x.frac * 100)} % au palier ${x.label} (${x.sol.toFixed(4)} SOL)`).join(' · ')}</p>}
+          {t.silence && <p className="muted small">Signal : {(t.silence.quietMs / 1000).toFixed(1)} s sans échange. {t.silence.resumed ? 'Les échanges ont repris ensuite : faux signal.' : t.silence.leadMs != null ? `La liquidité a été retirée ${(t.silence.leadMs / 1000).toFixed(1)} s après le signal.` : 'Retrait pas vu pendant l\'écoute.'}</p>}
           {bands.length > 0 && <p className="muted small"><span className="band-key" /> zone grisée : pool final (après la graduation)</p>}
         </>}
       </div>

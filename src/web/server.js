@@ -20,7 +20,7 @@ const view = (t, withSeries = false) => {
     id: t._id, strategy: t.strategy, variant: t.variant ?? t.strategy, rules: t.rules ?? null, mint: t.mint, factory: String(t.config ?? '').slice(0, 8).toLowerCase(), status: t.status,
     stakeSol: t.stakeSol, signalAt: t.signalAt, openedAt: t.openedAt ?? null, closedAt: t.closedAt ?? null,
     entryPhase: t.entryPhase ?? null, phase: t.phase ?? t.entryPhase ?? null, lastPct: t.lastPct ?? null, peakPct: t.peakPct ?? null,
-    pnlPct: t.pnlPct ?? null, pnlSol: t.pnlSol ?? null, rug: t.rug ?? (t.status === 'closed' && t.solOut === 0), sells: t.sells ?? [], realizedSol: t.realizedSol ?? 0, leftPct: t.tokens ? Math.round(((t.tokensLeft ?? t.tokens) / t.tokens) * 100) : 100, holdMin: t.holdMin ?? null, exitReason: t.exitReason ?? null,
+    pnlPct: t.pnlPct ?? null, pnlSol: t.pnlSol ?? null, rug: t.rug ?? (t.status === 'closed' && t.solOut === 0), sells: t.sells ?? [], realizedSol: t.realizedSol ?? 0, leftPct: t.tokens ? Math.round(((t.tokensLeft ?? t.tokens) / t.tokens) * 100) : 100, holdMin: t.holdMin ?? null, exitReason: t.exitReason ?? null, silence: t.silence ?? null,
   };
   if (withSeries) o.series = t.series ?? [];
   else o.spark = (t.series ?? []).slice(-150).map((p) => p.p);
@@ -70,7 +70,7 @@ export class WebServer {
       // Positions en cours (mémoire, temps réel) + réglages.
       const C = p.C;
       return json(res, 200, {
-        now: Date.now(), config: { stakeSol: C.stakeSol, maxHoldMin: C.maxHoldMin, tickSec: C.tickSec, variants: C.variants.map(({ id, label, entry, takeProfitPct, stopLossPct, ladder, noGradMin, trailFrom, trail }) => ({ id, label, entry, takeProfitPct, stopLossPct, ladder, noGradMin, trailFrom, trail })) },
+        now: Date.now(), config: { stakeSol: C.stakeSol, maxHoldMin: C.maxHoldMin, tickSec: C.tickSec, variants: C.variants.map(({ id, label, entry, takeProfitPct, stopLossPct, ladder, noGradMin, trailFrom, trail, silenceMs, execSec, entryDelaySec }) => ({ id, label, entry, takeProfitPct, stopLossPct, ladder, noGradMin, trailFrom, trail, silenceMs, execSec, entryDelaySec })) },
         open: [...p.open.values()].map((t) => view(t)),
       });
     }

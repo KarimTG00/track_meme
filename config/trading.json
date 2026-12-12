@@ -89,6 +89,40 @@
         "entry": "creation",
         "trailFrom": 10,
         "trail": 3
+      },
+      {
+        "id": "silence-1s",
+        "label": "silence, vente en 1 s",
+        "entry": "graduation",
+        "factories": [
+          "2rzaqpgs"
+        ],
+        "entryDelaySec": 30,
+        "silenceMs": 1700,
+        "execSec": 1
+      },
+      {
+        "id": "silence-2s",
+        "label": "silence, vente en 2 s",
+        "entry": "graduation",
+        "factories": [
+          "2rzaqpgs"
+        ],
+        "entryDelaySec": 30,
+        "silenceMs": 1700,
+        "execSec": 2,
+        "notify": true
+      },
+      {
+        "id": "silence-3s",
+        "label": "silence, vente en 3 s",
+        "entry": "graduation",
+        "factories": [
+          "2rzaqpgs"
+        ],
+        "entryDelaySec": 30,
+        "silenceMs": 1700,
+        "execSec": 3
       }
     ],
     "stakeSol": 0.1,
@@ -98,6 +132,7 @@
     "tickSec": 2,
     "feePct": 1,
     "txCostSol": 0.0005,
-    "rugPoolSol": 0.5
+    "rugPoolSol": 0.5,
+    "_silence": "Variantes silence-1s / 2s / 3s (demande de l'utilisateur, 2026-12-12) : la flotte de portefeuilles de 2rzaqpgs cesse d'échanger environ 5 s avant le retrait de la liquidité. Achat entryDelaySec après la graduation, vente après silenceMs sans échange sur le pool (écoute directe). execSec : durée simulée de l'achat et de la vente (les trois variantes ne diffèrent que par elle). factories : usines concernées."
   }
 }
