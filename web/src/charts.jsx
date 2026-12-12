@@ -90,18 +90,17 @@ export function LineChart({ series, height = 240, xFmt, yFmt, refs = [], bands =
   );
 }
 
-// Mini-courbe d'une position en cours, avec l'objectif et le stop.
-export function Spark({ values, tp, sl, width = 220, height = 54 }) {
+// Mini-courbe d'une position en cours, avec ses paliers (les deux premiers fixent l'échelle).
+export function Spark({ values, levels = [], width = 220, height = 54 }) {
   if (!values?.length) return <svg width={width} height={height} />;
-  const lo = Math.min(-sl, ...values) - 2, hi = Math.max(tp, ...values) + 2;
+  const lo = Math.min(0, ...values) - 2, hi = Math.max(...levels.slice(0, 2), ...values) + 2;
   const X = (i) => (values.length < 2 ? width : (i / (values.length - 1)) * width);
   const Y = (v) => 3 + (1 - (v - lo) / (hi - lo)) * (height - 6);
   const d = values.map((v, i) => `${i ? 'L' : 'M'}${X(i)},${Y(v)}`).join('');
   return (
     <svg width={width} height={height} className="spark">
-      <line x1="0" x2={width} y1={Y(tp)} y2={Y(tp)} className="ref ref-good" />
+      {levels.filter((l) => l <= hi).map((l) => <line key={l} x1="0" x2={width} y1={Y(l)} y2={Y(l)} className={`ref ${l >= 0 ? 'ref-good' : 'ref-critical'}`} />)}
       <line x1="0" x2={width} y1={Y(0)} y2={Y(0)} className="axis" />
-      <line x1="0" x2={width} y1={Y(-sl)} y2={Y(-sl)} className="ref ref-critical" />
       <path d={d} fill="none" stroke="var(--series-1)" strokeWidth="2" strokeLinejoin="round" />
       <circle cx={X(values.length - 1)} cy={Y(values.at(-1))} r="4" fill="var(--series-1)" stroke="var(--surface)" strokeWidth="2" />
     </svg>

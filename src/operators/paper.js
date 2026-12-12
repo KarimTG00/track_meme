@@ -1,7 +1,8 @@
 // Paper trading sur les usines à tokens suivies : positions simulées sur les vrais prix on-chain, sans argent.
 // Plusieurs variantes en parallèle sur chaque token (config/trading.json, paper.variants) : entrée à la création
 // (alerte 🏭, sur la courbe) ou à la graduation (alerte 🎓, pool final), et règles de sortie propres à chaque variante :
-// objectif, stop, pas de graduation après N min, stop suiveur ; sinon durée maximale, ou pool vidé par l'usine (perdue).
+// ventes par paliers (une part de la position à chaque niveau de gain), stop suiveur sur le reste, pas de graduation
+// après N min ; objectif et stop fixes en option ; sinon durée maximale, ou pool vidé par l'usine (le reste est perdu).
 // Exécution réaliste : l'ordre est rempli au relevé suivant le signal (délai de réaction), avec l'impact de prix
 // d'un pool à produit constant (SOL du pool), des frais par opération et des frais réseau.
 import { readFileSync } from 'node:fs';
@@ -14,11 +15,21 @@ const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').
 const pct = (x) => `${x >= 0 ? '+' : ''}${x.toFixed(1)} %`;
 const sol = (x) => `${x >= 0 ? '+' : ''}${x.toFixed(4)} SOL`;
 const round = (x) => Math.round(x * 100) / 100;
-const LABEL = { creation: 'création', graduation: 'graduation' };
+const LABEL = { creation: 'création +20 / −15 (ancienne règle)', graduation: 'graduation +20 / −15 (ancienne règle)' };
+// Règle des positions ouvertes avant les variantes (aucune règle enregistrée sur le trade).
+const LEGACY = { takeProfitPct: 20, stopLossPct: 15, ladder: [], noGradMin: null, trailFrom: null, trail: null };
 // Variante d'un trade (les trades d'avant les variantes ont l'identifiant de leur entrée : creation / graduation).
 const variantOf = (t) => t.variant ?? t.strategy;
 // Règles d'une variante, gardées sur le trade (un redémarrage ou un changement de config ne change pas une position ouverte).
-const rulesOf = (v) => ({ takeProfitPct: v.takeProfitPct, stopLossPct: v.stopLossPct, noGradMin: v.noGradMin ?? null, trailFrom: v.trailFrom ?? null, trail: v.trail ?? null });
+const rulesOf = (v) => ({ takeProfitPct: v.takeProfitPct ?? null, stopLossPct: v.stopLossPct ?? null, ladder: v.ladder ?? [], noGradMin: v.noGradMin ?? null, trailFrom: v.trailFrom ?? null, trail: v.trail ?? null });
+// Texte court des règles (messages Telegram).
+export const rulesText = (r) => [
+  ...(r.ladder ?? []).map((l) => `${Math.round(l.sell * 100)} % à ${pct(l.at)}`),
+  r.trailFrom != null && `${r.ladder?.length ? 'reste' : 'tout'} vendu si recul de ${r.trail} pts après ${pct(r.trailFrom)}`,
+  r.takeProfitPct != null && `objectif ${pct(r.takeProfitPct)}`,
+  r.stopLossPct != null && `stop ${pct(-r.stopLossPct)}`,
+  r.noGradMin != null && `sortie sans graduation après ${r.noGradMin} min`,
+].filter(Boolean).join(' · ');
 
 // Produit constant : SOL reçu en vendant pour une valeur v (au prix affiché) dans un pool de R SOL, et l'inverse à l'achat.
 export const buyTokens = (spendSol, price, R) => (spendSol / price) * (R / (R + spendSol));
@@ -68,9 +79,9 @@ export class PaperTrader {
 
   // Règles de sortie d'une position (anciennes positions sans règles : celles de leur entrée dans la config).
   #rules(t) {
-    if (t.rules) return t.rules;
-    const v = this.C.variants.find((x) => x.id === variantOf(t)) ?? this.C.variants.find((x) => x.entry === t.strategy);
-    return rulesOf(v);
+    if (t.rules) return { ...LEGACY, ladder: [], ...t.rules };
+    const v = this.C.variants.find((x) => x.id === variantOf(t));
+    return v ? rulesOf(v) : LEGACY;
   }
 
   variantLabel(id) { return this.C.variants.find((v) => v.id === id)?.label ?? LABEL[id] ?? id; }
@@ -123,6 +134,7 @@ export class PaperTrader {
         if (!m) continue;
         if (t.status === 'pending') await this.#fillBuy(t, m, now);
         else if (t.status === 'closing') await this.#fillSell(t, m, now);
+        else if (t.status === 'open' && t.partial && !m.dead) await this.#fillPartial(t, m, now);
         else if (t.status === 'open') await this.#check(t, m, now);
       }
     } finally {
@@ -135,53 +147,83 @@ export class PaperTrader {
     const spend = t.stakeSol * (1 - this.C.feePct / 100) - this.C.txCostSol;
     const tokens = buyTokens(spend, m.price, m.R);
     const startPct = (this.#value({ tokens }, m) / t.stakeSol - 1) * 100;
-    Object.assign(t, { status: 'open', openedAt: new Date(now), entryPrice: t.stakeSol / tokens, quotePrice: m.price, tokens, entryPhase: m.phase, peakPct: startPct, lastPct: startPct, series: [{ t: now, p: round(startPct), ph: m.phase === 'courbe' ? 'c' : 'f' }], ticks: 0 });
-    await this.trades.updateOne({ _id: t._id }, { $set: { status: t.status, openedAt: t.openedAt, entryPrice: t.entryPrice, quotePrice: t.quotePrice, tokens, entryPhase: m.phase, peakPct: startPct, lastPct: startPct, series: t.series } });
+    Object.assign(t, { status: 'open', openedAt: new Date(now), entryPrice: t.stakeSol / tokens, quotePrice: m.price, tokens, tokensLeft: tokens, realizedSol: 0, step: 0, sells: [], entryPhase: m.phase, peakPct: startPct, lastPct: startPct, series: [{ t: now, p: round(startPct), ph: m.phase === 'courbe' ? 'c' : 'f' }], ticks: 0 });
+    await this.trades.updateOne({ _id: t._id }, { $set: { status: t.status, openedAt: t.openedAt, entryPrice: t.entryPrice, quotePrice: t.quotePrice, tokens, tokensLeft: tokens, realizedSol: 0, step: 0, sells: [], entryPhase: m.phase, peakPct: startPct, lastPct: startPct, series: t.series } });
     this.stats.opened++;
     log.info(`Papier : achat ${t._id} à ${m.price.toExponential(3)} (${m.phase})`);
     const r = this.#rules(t);
-    await this.#send(`📝 <b>Papier · achat (${esc(this.variantLabel(variantOf(t)))})</b> <code>${esc(t.mint)}</code>\n${t.stakeSol} SOL sur ${m.phase === 'courbe' ? 'la courbe' : 'le pool final'} · pool ${m.R.toFixed(1)} SOL · objectif ${pct(r.takeProfitPct)}, stop ${pct(-r.stopLossPct)}`, t);
+    await this.#send(`📝 <b>Papier · achat (${esc(this.variantLabel(variantOf(t)))})</b> <code>${esc(t.mint)}</code>\n${t.stakeSol} SOL sur ${m.phase === 'courbe' ? 'la courbe' : 'le pool final'} · pool ${m.R.toFixed(1)} SOL · ${esc(rulesText(r))}`, t);
   }
 
   // Valeur de la position si on vendait maintenant (impact de prix et frais compris), en % de la mise.
-  #value(t, m) {
-    if (m.dead) return 0;
-    return sellSol(t.tokens, m.price, m.R) * (1 - this.C.feePct / 100) - this.C.txCostSol;
+  // SOL obtenus en vendant `tokens` maintenant (impact de prix, frais par opération et frais réseau compris).
+  #sellValue(tokens, m) {
+    if (m.dead || tokens <= 0) return 0;
+    return Math.max(0, sellSol(tokens, m.price, m.R) * (1 - this.C.feePct / 100) - this.C.txCostSol);
   }
 
+  // Valeur de la position : gains déjà encaissés + ce que rapporterait la vente du reste maintenant.
+  #value(t, m) { return (t.realizedSol ?? 0) + this.#sellValue(t.tokensLeft ?? t.tokens, m); }
+
+  // Deux mesures : `p`, la hausse du token pour la position entière achetée (frais compris, comme si rien n'était vendu),
+  // qui déclenche paliers, suiveur, objectif et stop et forme la courbe ; `lastPct`, le résultat réel (encaissé + reste).
   async #check(t, m, now) {
-    const v = this.#value(t, m);
-    const p = (v / t.stakeSol - 1) * 100;
-    t.lastPct = p;
+    const p = (this.#sellValue(t.tokens, m) / t.stakeSol - 1) * 100;
+    t.lastPct = (this.#value(t, m) / t.stakeSol - 1) * 100;
     t.phase = m.phase;
     if (p > t.peakPct) t.peakPct = p;
-    (t.series ??= []).push({ t: now, p: round(p), ph: m.phase === 'courbe' ? 'c' : 'f' });
+    (t.series ??= []).push({ t: now, p: m.dead ? -100 : round(p), ph: m.phase === 'courbe' ? 'c' : 'f' });
     if (t.series.length > 1800) t.series.splice(0, t.series.length - 1800);
-    if ((t.ticks = (t.ticks ?? 0) + 1) % 5 === 0) await this.trades.updateOne({ _id: t._id }, { $set: { lastPct: p, peakPct: t.peakPct, series: t.series } });
+    if ((t.ticks = (t.ticks ?? 0) + 1) % 5 === 0) await this.trades.updateOne({ _id: t._id }, { $set: { lastPct: t.lastPct, peakPct: t.peakPct, series: t.series } });
     let reason = null;
-    if (m.dead) return this.#finish(t, { now, reason: 'pool vidé par l\'usine (rug)', solOut: 0 });
+    if (m.dead) return this.#finish(t, { now, reason: (t.sells ?? []).length ? 'pool vidé par l\'usine (rug), reste perdu' : 'pool vidé par l\'usine (rug)', solOut: t.realizedSol ?? 0 });
     const r = this.#rules(t);
     const age = now - new Date(t.openedAt).getTime();
-    if (p >= r.takeProfitPct) reason = `objectif ${pct(r.takeProfitPct)} atteint`;
-    else if (p <= -r.stopLossPct) reason = `stop ${pct(-r.stopLossPct)} touché`;
+    if (r.takeProfitPct != null && p >= r.takeProfitPct) reason = `objectif ${pct(r.takeProfitPct)} atteint`;
+    else if (r.stopLossPct != null && p <= -r.stopLossPct) reason = `stop ${pct(-r.stopLossPct)} touché`;
     else if (r.trailFrom != null && t.peakPct >= r.trailFrom && p <= t.peakPct - r.trail) reason = `recul de ${r.trail} points après ${pct(t.peakPct)}`;
     else if (r.noGradMin != null && m.phase === 'courbe' && age > r.noGradMin * 60_000) reason = `pas de graduation après ${r.noGradMin} min`;
     else if (age > this.C.maxHoldMin * 60_000) reason = `durée maximale (${this.C.maxHoldMin} min)`;
-    if (!reason) return;
-    // L'ordre de vente part maintenant et sera rempli au relevé suivant (délai de réaction).
-    Object.assign(t, { status: 'closing', exitSignalAt: new Date(now), exitReason: reason, signalPct: p });
-    await this.trades.updateOne({ _id: t._id }, { $set: { status: 'closing', exitSignalAt: t.exitSignalAt, exitReason: reason, signalPct: p, peakPct: t.peakPct } });
+    if (reason) {
+      // L'ordre de vente du reste part maintenant et sera rempli au relevé suivant (délai de réaction).
+      Object.assign(t, { status: 'closing', exitSignalAt: new Date(now), exitReason: reason, signalPct: p, partial: null });
+      return this.trades.updateOne({ _id: t._id }, { $set: { status: 'closing', exitSignalAt: t.exitSignalAt, exitReason: reason, signalPct: p, peakPct: t.peakPct, partial: null } });
+    }
+    // Paliers : une part de la position initiale vendue à chaque niveau franchi (rempli au relevé suivant).
+    let frac = 0;
+    const from = t.step ?? 0;
+    while ((t.step ?? 0) < r.ladder.length && p >= r.ladder[t.step ?? 0].at) { frac += r.ladder[t.step ?? 0].sell; t.step = (t.step ?? 0) + 1; }
+    if (frac > 0) {
+      t.partial = { frac: (t.partial?.frac ?? 0) + frac, label: r.ladder.slice(from, t.step).map((l) => pct(l.at)).join(', ') };
+      await this.trades.updateOne({ _id: t._id }, { $set: { step: t.step, partial: t.partial } });
+    }
+  }
+
+  // Vente partielle au relevé suivant le franchissement d'un palier.
+  async #fillPartial(t, m, now) {
+    const { frac, label } = t.partial;
+    t.partial = null;
+    const tokens = Math.min(t.tokensLeft, t.tokens * frac);
+    const got = this.#sellValue(tokens, m);
+    t.tokensLeft -= tokens;
+    t.realizedSol = (t.realizedSol ?? 0) + got;
+    (t.sells ??= []).push({ t: now, frac, sol: got, label });
+    await this.trades.updateOne({ _id: t._id }, { $set: { tokensLeft: t.tokensLeft, realizedSol: t.realizedSol, sells: t.sells, partial: null } });
+    log.info(`Papier : vente partielle ${t._id} ${Math.round(frac * 100)} % (palier ${label})`);
+    if (t.tokensLeft <= t.tokens * 1e-6) return this.#finish(t, { now, reason: `tout vendu par paliers (${t.sells.map((x) => x.label).join(', ')})`, solOut: t.realizedSol });
+    const r = this.#rules(t);
+    await this.#send(`📝 💰 <b>Papier · vente partielle (${esc(this.variantLabel(variantOf(t)))})</b> <code>${esc(t.mint)}</code>\n${Math.round(frac * 100)} % vendus au palier ${label} : ${got.toFixed(4)} SOL encaissés · encore ${Math.round((t.tokensLeft / t.tokens) * 100)} % en jeu${r.trailFrom != null ? `, vendus si recul de ${r.trail} pts` : ''}`, t);
   }
 
   async #fillSell(t, m, now) {
-    if (m.dead) return this.#finish(t, { now, reason: `${t.exitReason}, mais pool vidé avant la vente (rug)`, solOut: 0 });
-    return this.#finish(t, { now, reason: t.exitReason, solOut: Math.max(0, this.#value(t, m)) });
+    if (m.dead) return this.#finish(t, { now, reason: `${t.exitReason}, mais pool vidé avant la vente (rug)`, solOut: t.realizedSol ?? 0 });
+    return this.#finish(t, { now, reason: t.exitReason, solOut: this.#value(t, m) });
   }
 
   async #finish(t, { now, reason, solOut, cancelled = false }) {
     const pnlSol = solOut - t.stakeSol;
-    if (!cancelled) (t.series ??= []).push({ t: now, p: round((pnlSol / t.stakeSol) * 100), ph: 'x' });
-    const set = { status: cancelled ? 'cancelled' : 'closed', closedAt: new Date(now), exitReason: reason, solOut, pnlSol, pnlPct: (pnlSol / t.stakeSol) * 100, peakPct: t.peakPct ?? 0, series: t.series ?? [], holdMin: t.openedAt ? (now - new Date(t.openedAt).getTime()) / 60000 : 0 };
+    if (!cancelled && !(t.sells ?? []).length && !/rug/.test(reason)) (t.series ??= []).push({ t: now, p: round((pnlSol / t.stakeSol) * 100), ph: 'x' });
+    const set = { rug: /rug/.test(reason), status: cancelled ? 'cancelled' : 'closed', closedAt: new Date(now), exitReason: reason, solOut, pnlSol, pnlPct: (pnlSol / t.stakeSol) * 100, peakPct: t.peakPct ?? 0, series: t.series ?? [], holdMin: t.openedAt ? (now - new Date(t.openedAt).getTime()) / 60000 : 0 };
     Object.assign(t, set);
     this.open.delete(t._id);
     await this.trades.updateOne({ _id: t._id }, { $set: set });
@@ -204,7 +246,7 @@ export class PaperTrader {
     const docs = await this.trades.find({ status: 'closed', closedAt: { $gte: new Date(now - days * 86400_000) } }).sort({ closedAt: -1 }).toArray();
     const group = (arr, key) => {
       const g = new Map();
-      for (const d of arr) { const k = key(d); const x = g.get(k) ?? { n: 0, wins: 0, pnl: 0, rugs: 0 }; x.n++; if (d.pnlSol > 0) x.wins++; if (d.solOut === 0) x.rugs++; x.pnl += d.pnlSol; g.set(k, x); }
+      for (const d of arr) { const k = key(d); const x = g.get(k) ?? { n: 0, wins: 0, pnl: 0, rugs: 0 }; x.n++; if (d.pnlSol > 0) x.wins++; if (d.rug ?? d.solOut === 0) x.rugs++; x.pnl += d.pnlSol; g.set(k, x); }
       return g;
     };
     const order = this.C.variants.map((v) => v.id);

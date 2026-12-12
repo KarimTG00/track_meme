@@ -2,45 +2,93 @@
   "_comment": "Prise de position automatique sur les usines à tokens suivies (/suivre_code). Le papier simule les achats et les ventes sur les vrais prix on-chain, sans argent. Le réel n'est pas encore branché.",
   "paper": {
     "enabled": true,
-    "_variants": "Règles testées en parallèle sur chaque token d'une usine suivie. entry : creation (alerte 🏭, sur la courbe) ou graduation (alerte 🎓, pool final). takeProfitPct / stopLossPct en % de la mise ; noGradMin : vente si le token n'a pas gradué après ce délai depuis l'achat ; trailFrom + trail : vente si la position recule de trail points après avoir atteint trailFrom. notify : messages 📝 sur Telegram (les autres variantes sont visibles dans /papier et l'interface).",
+    "_variants": "Règles testées en parallèle sur chaque token d'une usine suivie, sans stop ni objectif fixe (choix de l'utilisateur, 2026-12-12 : un rug tombe d'un coup, le stop ne protège pas, et un token peut baisser puis remonter). entry : creation (alerte 🏭, sur la courbe) ou graduation (alerte 🎓, pool final). ladder : paliers, sell = part de la position initiale vendue quand la valeur atteint at % ; trailFrom + trail : le reste est vendu si la position recule de trail points après avoir atteint trailFrom ; noGradMin : vente si le token n'a pas gradué après ce délai ; takeProfitPct / stopLossPct en option. notify : messages 📝 sur Telegram (les autres variantes sont visibles dans /papier et l'interface).",
     "variants": [
       {
-        "id": "creation",
-        "label": "création +20 %",
+        "id": "creation-ladder",
+        "label": "création, 25 % par palier",
         "entry": "creation",
-        "takeProfitPct": 20,
-        "stopLossPct": 15,
+        "ladder": [
+          {
+            "at": 5,
+            "sell": 0.25
+          },
+          {
+            "at": 10,
+            "sell": 0.25
+          },
+          {
+            "at": 15,
+            "sell": 0.25
+          },
+          {
+            "at": 20,
+            "sell": 0.25
+          }
+        ],
+        "trailFrom": 10,
+        "trail": 5,
         "notify": true
       },
       {
-        "id": "graduation",
-        "label": "graduation +20 %",
+        "id": "graduation-ladder",
+        "label": "graduation, 25 % par palier",
         "entry": "graduation",
-        "takeProfitPct": 20,
-        "stopLossPct": 15,
+        "ladder": [
+          {
+            "at": 5,
+            "sell": 0.25
+          },
+          {
+            "at": 10,
+            "sell": 0.25
+          },
+          {
+            "at": 15,
+            "sell": 0.25
+          },
+          {
+            "at": 20,
+            "sell": 0.25
+          }
+        ],
+        "trailFrom": 10,
+        "trail": 5,
         "notify": true
       },
       {
-        "id": "creation-tp10",
-        "label": "création +10 %",
+        "id": "creation-half-grad2",
+        "label": "création, moitié à +10 %, graduation en 2 min",
         "entry": "creation",
-        "takeProfitPct": 10,
-        "stopLossPct": 15
-      },
-      {
-        "id": "graduation-tp10",
-        "label": "graduation +10 %",
-        "entry": "graduation",
-        "takeProfitPct": 10,
-        "stopLossPct": 15
-      },
-      {
-        "id": "creation-tp10-grad2",
-        "label": "création +10 %, graduation en 2 min",
-        "entry": "creation",
-        "takeProfitPct": 10,
-        "stopLossPct": 15,
+        "ladder": [
+          {
+            "at": 10,
+            "sell": 0.5
+          }
+        ],
+        "trailFrom": 10,
+        "trail": 5,
         "noGradMin": 2
+      },
+      {
+        "id": "creation-half",
+        "label": "création, moitié à +10 %",
+        "entry": "creation",
+        "ladder": [
+          {
+            "at": 10,
+            "sell": 0.5
+          }
+        ],
+        "trailFrom": 10,
+        "trail": 5
+      },
+      {
+        "id": "creation-trail",
+        "label": "création, suiveur seul",
+        "entry": "creation",
+        "trailFrom": 10,
+        "trail": 3
       }
     ],
     "stakeSol": 0.1,

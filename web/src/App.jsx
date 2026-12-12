@@ -7,7 +7,15 @@ const setVariants = (list = []) => { VARS = new Map(list.map((v, i) => [v.id, { 
 const vlabel = (id) => VARS.get(id)?.label ?? id;
 const vcolor = (id) => VARS.get(id)?.color ?? 'var(--text-2)';
 const rulesOf = (t) => t.rules ?? VARS.get(t.variant) ?? {};
-const rulesText = (r) => [r.takeProfitPct != null && `objectif ${pct(r.takeProfitPct, 0)}`, r.stopLossPct != null && `stop ${pct(-r.stopLossPct, 0)}`, r.noGradMin && `sortie sans graduation après ${r.noGradMin} min`, r.trailFrom != null && `recul de ${r.trail} pts après ${pct(r.trailFrom, 0)}`].filter(Boolean).join(' · ');
+const rulesText = (r) => [
+  ...(r.ladder ?? []).map((l) => `${Math.round(l.sell * 100)} % vendus à ${pct(l.at, 0)}`),
+  r.trailFrom != null && `${r.ladder?.length ? 'reste' : 'tout'} vendu si recul de ${r.trail} pts après ${pct(r.trailFrom, 0)}`,
+  r.takeProfitPct != null && `objectif ${pct(r.takeProfitPct, 0)}`,
+  r.stopLossPct != null && `stop ${pct(-r.stopLossPct, 0)}`,
+  r.noGradMin && `sortie sans graduation après ${r.noGradMin} min`,
+].filter(Boolean).join(' · ');
+// Niveaux à tracer : paliers et éventuels objectif / stop.
+const levels = (r) => [...(r.ladder ?? []).map((l) => ({ y: l.at, label: `palier ${pct(l.at, 0)}`, kind: 'good' })), ...(r.takeProfitPct != null ? [{ y: r.takeProfitPct, label: `objectif ${pct(r.takeProfitPct, 0)}`, kind: 'good' }] : []), ...(r.stopLossPct != null ? [{ y: -r.stopLossPct, label: `stop ${pct(-r.stopLossPct, 0)}`, kind: 'critical' }] : [])];
 const pct = (x, d = 1) => (x == null ? '–' : `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(d)} %`);
 const sol = (x, d = 4) => (x == null ? '–' : `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(d)} SOL`);
 const short = (m) => `${m.slice(0, 4)}…${m.slice(-4)}`;
@@ -36,7 +44,7 @@ function stats(trades) {
   const n = trades.length, wins = trades.filter((t) => t.pnlSol > 0).length;
   const pnl = trades.reduce((a, t) => a + (t.pnlSol ?? 0), 0);
   const stake = trades.reduce((a, t) => a + (t.stakeSol ?? 0), 0);
-  const rugs = trades.filter((t) => t.pnlPct <= -99.9).length;
+  const rugs = trades.filter((t) => t.rug).length;
   return { n, wins, pnl, stake, rugs, rate: n ? (wins / n) * 100 : 0 };
 }
 
@@ -90,9 +98,9 @@ function OpenPositions({ open, now, onSelect }) {
               <span className="muted">{t.factory}</span>
             </div>
             {t.status === 'pending' ? <p className="muted">Achat en attente du prochain relevé…</p> : <>
-              <div className="pos-main"><Result v={t.lastPct} big /><span className="muted">meilleur {pct(t.peakPct)}</span></div>
-              <Spark values={t.spark} tp={rulesOf(t).takeProfitPct ?? 20} sl={rulesOf(t).stopLossPct ?? 15} />
-              <div className="pos-foot"><span>{t.status === 'closing' ? 'vente en cours…' : t.phase ?? ''}</span><span>{mins(now - new Date(t.openedAt).getTime())}</span></div>
+              <div className="pos-main"><Result v={t.lastPct} big /><span className="muted">token au plus haut {pct(t.peakPct)}</span></div>
+              <Spark values={t.spark} levels={levels(rulesOf(t)).map((l) => l.y)} />
+              <div className="pos-foot"><span>{t.status === 'closing' ? 'vente en cours…' : t.phase ?? ''}{t.leftPct < 100 ? ` · ${t.leftPct} % en jeu, ${t.realizedSol.toFixed(3)} SOL encaissés` : ''}</span><span>{mins(now - new Date(t.openedAt).getTime())}</span></div>
             </>}
           </button>
         ))}
@@ -124,7 +132,7 @@ function History({ trades, onSelect, filters, setFilters, factories, variants })
       <p className="muted small">{x.n} trades · {x.wins} gagnants ({x.rate.toFixed(0)} %) · {x.rugs} rugs · <b className={x.pnl >= 0 ? 'pos' : 'neg'}>{sol(x.pnl, 3)}</b></p>
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Vente</th><th>Token</th><th>Usine</th><th>Variante</th><th className="num">Résultat</th><th className="num">SOL</th><th className="num">Meilleur</th><th className="num">Durée</th><th>Raison</th></tr></thead>
+          <thead><tr><th>Vente</th><th>Token</th><th>Usine</th><th>Variante</th><th className="num">Résultat</th><th className="num">SOL</th><th className="num">Token au plus haut</th><th className="num">Durée</th><th>Raison</th></tr></thead>
           <tbody>
             {shown.map((t) => (
               <tr key={t.id} onClick={() => onSelect(t.id)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && onSelect(t.id)}>
@@ -173,16 +181,17 @@ function Detail({ id, onClose, live }) {
           <p className="mint"><code>{t.mint}</code> <a href={`https://dexscreener.com/solana/${t.mint}`} target="_blank" rel="noreferrer">DexScreener ↗</a> <a href={`https://solscan.io/token/${t.mint}`} target="_blank" rel="noreferrer">Solscan ↗</a></p>
           <div className="tiles small">
             <Tile label={t.status === 'closed' ? 'Résultat' : 'Valeur actuelle'} value={<Result v={t.status === 'closed' ? t.pnlPct : t.lastPct} big />} sub={t.status === 'closed' ? sol(t.pnlSol) : t.status} />
-            <Tile label="Meilleur moment" value={pct(t.peakPct)} />
+            <Tile label="Token au plus haut" value={pct(t.peakPct)} sub="position entière, frais compris" />
             <Tile label="Achat" value={t.openedAt ? time(t.openedAt) : '–'} sub={t.entryPhase ?? ''} />
             <Tile label={t.status === 'closed' ? 'Durée' : 'Depuis'} value={t.status === 'closed' ? `${t.holdMin?.toFixed(1)} min` : t.openedAt ? mins(Date.now() - start) : '–'} sub={t.exitReason ?? ''} />
           </div>
-          <h3>Valeur de la position, en % de la mise (frais et impact de prix compris)</h3>
+          <h3>Hausse du token pour la position entière achetée, en % de la mise (frais et impact de prix compris). Les paliers et le suiveur se déclenchent sur cette courbe ; le résultat réel tient compte des ventes partielles.</h3>
           <LineChart series={[{ name: 'position', color: vcolor(t.variant), points: pts }]} height={280} endLabels={false}
             xFmt={(x) => `${x.toFixed(1)} min`} yFmt={(y) => pct(y, 0)} bands={bands}
-            refs={(() => { const r = rulesOf(t); return r.takeProfitPct != null ? [{ y: r.takeProfitPct, label: `objectif ${pct(r.takeProfitPct, 0)}`, kind: 'good' }, { y: -r.stopLossPct, label: `stop ${pct(-r.stopLossPct, 0)}`, kind: 'critical' }] : []; })()}
-            markers={last && t.status === 'closed' ? [{ x: last.x, y: last.y, color: last.y > 0 ? 'var(--good)' : 'var(--critical)' }] : []}
+            refs={levels(rulesOf(t))}
+            markers={[...(t.sells ?? []).map((x) => { const near = pts.reduce((b, p) => (Math.abs(p.x - (x.t - start) / 60000) < Math.abs(b.x - (x.t - start) / 60000) ? p : b), pts[0]); return near && { x: near.x, y: near.y, color: 'var(--good)' }; }).filter(Boolean), ...(last && t.status === 'closed' ? [{ x: last.x, y: last.y, color: last.y > 0 ? 'var(--good)' : 'var(--critical)' }] : [])]}
             tooltip={(h) => { const p = h.rows[0].p; return <><div className="tt-title">{p.x.toFixed(2)} min après l'achat</div><div className="tt-row">{p.ph === 'c' ? 'sur la courbe' : p.ph === 'f' ? 'pool final' : 'vente'}<b>{pct(p.y)}</b></div></>; }} />
+          {(t.sells ?? []).length > 0 && <p className="muted small">Ventes partielles (points verts) : {t.sells.map((x) => `${Math.round(x.frac * 100)} % au palier ${x.label} (${x.sol.toFixed(4)} SOL)`).join(' · ')}</p>}
           {bands.length > 0 && <p className="muted small"><span className="band-key" /> zone grisée : pool final (après la graduation)</p>}
         </>}
       </div>
