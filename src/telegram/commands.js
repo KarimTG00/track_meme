@@ -77,7 +77,7 @@ const HELP = [
   '/operateur : usines à tokens Meteora (cycles en cours, heure de coupure médiane, exécutants suivis)',
   '/suivies : toutes les usines suivies (activité 24 h / 7 j, paper trading), avec /oublier_code pour chacune',
   '/papier [jours] : paper trading sur les usines suivies (résultats par stratégie et par usine, positions en cours)',
-  '/reel [jours] : trading RÉEL (solde, délai des ventes, comparaison avec le papier) · /reel_on [capital] active, /reel_off arrête les achats, /reel_vendre vend tout',
+  '/reel [jours] : trading RÉEL (solde, délai des ventes, comparaison avec le papier) · /reel_on [capital] active, /reel_off arrête les achats, /reel_vendre vend tout, /reel_usine_code autorise une nouvelle config de l\'usine',
   '/usines : usines qui ont un cycle en cours maintenant ; /suivre_code pour recevoir ses alertes, /oublier_code pour les couper',
   '/help : cette aide',
 ].join('\n');
@@ -211,6 +211,10 @@ export class TelegramCommands {
         } else if (name === '/reel_on') {
           const r = await this.real.enable(arg ? Number(String(arg).replace(',', '.')) : null);
           await reply(r.error ? `❌ Trading réel non activé : ${r.error}.` : `🟢 <b>Trading RÉEL activé</b> : ${this.real.money.capital.toFixed(4)} SOL en jeu, réinvestis à chaque trade (moitié des gains mise de côté), solde ${r.balance.toFixed(4)} SOL. Le prochain token gradué des usines concernées sera acheté avec de l'argent réel. /reel_off pour arrêter.`);
+        } else if (name === '/reel_usine' || name.startsWith('/reel_usine_')) {
+          const code = (name.startsWith('/reel_usine_') ? name.slice(12) : String(arg ?? '')).toLowerCase();
+          const r = await this.real.allowFactory(code);
+          await reply(r.error ? `❌ ${r.error.replace(/</g, '&lt;')}.` : r.already ? `Le réel est déjà autorisé sur <b>${code}</b>.` : `✅ Le réel peut acheter sur <b>${code}</b> (nouvelle config de ${r.root}).${this.real.on ? '' : ' Il est arrêté pour le moment : /reel_on pour l\'activer.'}`);
         } else if (name === '/reel_off') {
           await this.real.disable();
           await reply(`⚪ <b>Trading réel arrêté</b> : plus aucun achat.${this.real.open.size ? ' La position en cours garde sa règle de sortie ; /reel_vendre pour la vendre maintenant.' : ''}`);
@@ -220,7 +224,7 @@ export class TelegramCommands {
         } else if (name === '/reel') {
           for (const part of splitBlocks(formatLive(await this.real.summary(Math.min(60, Math.max(1, Number(arg) || 7)))))) await reply(part);
         } else {
-          await reply('Commande inconnue : /reel, /reel_on, /reel_off ou /reel_vendre.');
+          await reply('Commande inconnue : /reel, /reel_on, /reel_off, /reel_vendre ou /reel_usine_code.');
         }
       } else if (name === '/suivies') {
         this.stats.commands++;

@@ -11,6 +11,7 @@
 // pour mesurer quand l'opérateur coupe. Le bot alerte seulement : il n'achète rien.
 import { readFileSync } from 'node:fs';
 import { log } from '../lib/logger.js';
+import { traceBack } from './trail.js';
 
 export const operatorsConfig = JSON.parse(readFileSync(new URL('../../config/operators.json', import.meta.url), 'utf8'));
 const C = operatorsConfig;
@@ -103,6 +104,8 @@ export class OperatorWatch {
     this.followedConfigs = new Set(C.followed?.configs ?? []);
     this.followedClaimers = new Set(C.followed?.feeClaimers ?? []);
     this.removed = { configs: new Set(), claimers: new Set() };
+    this.successors = new Map(); // nouvelle config d'une usine suivie -> { config, root (code de l'usine d'origine), from, via, at }
+    this.tracing = new Set(); // configs dont la piste est en cours de recherche
     this.active = new Map(); // mint -> cycle en cours
     this.seen = new Map(); // signature -> date (anti-doublon)
     this.subs = new Map(); // id de requête ou d'abonnement -> { kind, address }
@@ -128,6 +131,7 @@ export class OperatorWatch {
     for (const x of learned?.removedConfigs ?? []) this.followedConfigs.delete(x);
     for (const x of learned?.removedClaimers ?? []) this.followedClaimers.delete(x);
     this.removed = { configs: new Set(learned?.removedConfigs ?? []), claimers: new Set(learned?.removedClaimers ?? []) };
+    for (const x of learned?.successors ?? []) this.successors.set(x.config, x);
     for (const e of await this.executorsCol.find({ lastSeenAt: { $gte: since } }).sort({ lastSeenAt: -1 }).limit(C.maxExecutors).toArray()) this.executors.set(e._id, e);
     for (const c of await this.launches.find({ status: 'active' }).toArray()) this.active.set(c._id, c);
     this.#connect();
@@ -311,7 +315,7 @@ export class OperatorWatch {
       _id: mint, pool, config, creator, signature, name: meta.name, symbol: meta.symbol,
       createdAt, detectedAt: new Date(now), creatorBuySol: p.quoteSol, thresholdSol: cfg.thresholdSol,
       curveSharePct: Math.round((cfg.swapBaseAmount / cfg.supply) * 1000) / 10, creatorLiquidityPct: cfg.creatorLiquidityPct,
-      feeClaimer: cfg.feeClaimer, leftoverReceiver: cfg.leftoverReceiver, decimals: cfg.decimals, newExecutor, followed,
+      feeClaimer: cfg.feeClaimer, leftoverReceiver: cfg.leftoverReceiver, decimals: cfg.decimals, newExecutor, followed, root: this.successors.get(config)?.root ?? null,
       entryPrice: price, lastPrice: price, peakX: 1, peakAt: new Date(now), poolSol: p.quoteSol, maxPoolSol: p.quoteSol,
       migratedAt: null, series: [{ t: new Date(now), x: 1, sol: p.quoteSol, phase: 'courbe' }],
       status: 'active', lastMessageAt: new Date(now), messageId: null,
@@ -320,6 +324,7 @@ export class OperatorWatch {
       await this.launches.insertOne(c);
       this.active.set(mint, c);
       log.info(`Usines à tokens : autre usine ${mint} (config ${config}), enregistrée sans alerte`);
+      this.#findOrigin(c).catch((e) => log.warn(`Usines à tokens : piste de ${mint} en échec (${e.message})`));
       return c;
     }
     this.stats.followed++;
@@ -331,6 +336,7 @@ export class OperatorWatch {
     }
     await this.launches.insertOne(c);
     this.active.set(mint, c);
+    this.#findOrigin(c).catch((e) => log.warn(`Usines à tokens : piste de ${mint} en échec (${e.message})`));
     await this.paper?.onSignal('creation', c).catch((e) => log.warn(`Papier : signal de création en échec (${e.message})`));
     log.notice(`Usine à tokens : nouveau lancement ${c.symbol ? `$${c.symbol} ` : ''}${mint} par ${creator}${newExecutor ? ' (nouvel exécutant)' : ''}`);
     return c;
@@ -349,8 +355,60 @@ export class OperatorWatch {
   async #saveFollowed() {
     await this.executorsCol.updateOne({ _id: '__followed' }, { $set: {
       configs: [...this.followedConfigs], claimers: [...this.followedClaimers],
+      successors: [...this.successors.values()],
       removedConfigs: [...this.removed.configs], removedClaimers: [...this.removed.claimers],
     } }, { upsert: true });
+  }
+
+  // Config jamais vue (3 premiers lancements) : est-ce une usine suivie qui a changé de réglages ? On cherche d'abord un
+  // lancement d'une autre config avec le même exécutant ou le même bénéficiaire, puis on remonte la piste de l'argent.
+  async #findOrigin(c) {
+    const { config } = c;
+    if (this.successors.has(config) || this.tracing.has(config) || this.removed.configs.has(config) || (C.followed?.configs ?? []).includes(config)) return null;
+    this.tracing.add(config); // tout de suite : deux lancements simultanés ne font qu'une recherche
+    try {
+      if (await this.launches.countDocuments({ config }) > 3) return null;
+      const other = async (q) => (await this.launches.find({ ...q, config: { $ne: config } }, { projection: { config: 1, feeClaimer: 1, creator: 1, createdAt: 1 } }).sort({ createdAt: -1 }).limit(1).toArray())[0] ?? null;
+      let via = 'exécutant', hops = [];
+      let origin = await other({ creator: c.creator });
+      if (!origin) { via = 'bénéficiaire'; origin = await other({ feeClaimer: c.feeClaimer }); }
+      if (!origin) {
+        via = 'argent';
+        const r = await traceBack(c.creator, { rpc: (m, p) => this.rpc(m, p), known: (a) => other({ creator: a }), before: new Date(c.createdAt).getTime() / 1000 });
+        ({ origin, hops } = r);
+        if (!origin) { log.info(`Usines à tokens : origine de la config ${config} inconnue (${r.end}, ${hops.length} étape(s))`); return null; }
+      }
+      if (!this.isFollowed(origin.config, origin.feeClaimer) || this.removed.configs.has(origin.config) || this.removed.configs.has(config)) {
+        log.info(`Usines à tokens : config ${config} liée à ${origin.config} (${via}), usine non suivie`);
+        return null;
+      }
+      return await this.#succeed(c, origin, via, hops);
+    } finally { this.tracing.delete(config); }
+  }
+
+  // Nouvelle config rattachée à son usine : alertes et papier continuent dessus ; le réel attend /reel_usine_code.
+  async #succeed(c, origin, via, hops) {
+    const root = this.successors.get(origin.config)?.root ?? OperatorWatch.code(origin.config);
+    const link = { config: c.config, root, from: origin.config, via, hops: hops.length, at: new Date() };
+    this.successors.set(c.config, link);
+    this.followedConfigs.add(c.config);
+    this.followedClaimers.add(c.feeClaimer);
+    await this.#saveFollowed();
+    log.notice(`Usines à tokens : ${root} a une nouvelle config ${c.config} (lien par ${via})`);
+    for (const x of [...this.active.values()].filter((x) => x.config === c.config)) {
+      const late = !x.followed;
+      Object.assign(x, { followed: true, root });
+      await this.launches.updateOne({ _id: x._id }, { $set: { followed: true, root } });
+      if (late) await this.#noteExecutor(x.creator, Date.now());
+    }
+    const m = await this.telegram?.sendMessage(formatSuccession(c, link, hops, !!this.live?.C.factories.includes(root)), c.messageId ? { replyTo: c.messageId } : {}).catch((e) => { log.warn(`Usines à tokens : changement de config non envoyé (${e.message})`); return null; });
+    for (const x of this.active.values()) {
+      if (x.config !== c.config) continue;
+      if (!x.messageId && m?.message_id) { x.messageId = m.message_id; await this.launches.updateOne({ _id: x._id }, { $set: { messageId: x.messageId } }); }
+      // Graduation passée pendant la recherche : le papier prend le token quand même.
+      if (x.graduated) await this.paper?.onSignal('graduation', x).catch((e) => log.warn(`Papier : signal de graduation en échec (${e.message})`));
+    }
+    return link;
   }
 
   // --- Usines : liste et choix de celles qui envoient des alertes (/usines, /suivre_, /oublier_) ---
@@ -405,6 +463,7 @@ export class OperatorWatch {
       return {
         config, code: OperatorWatch.code(config),
         by: this.followedConfigs.has(config) ? 'usine' : 'bénéficiaire',
+        root: this.successors.get(config)?.root ?? null,
         thresholdSol: mine.find((d) => d.thresholdSol)?.thresholdSol ?? this.configs.get(config)?.thresholdSol ?? null,
         day: mine.filter((d) => new Date(d.createdAt) >= new Date(now - 86400_000)).length,
         week: mine.length,
@@ -456,13 +515,14 @@ export class OperatorWatch {
     const feeClaimer = this.configs.get(config)?.cfg?.feeClaimer ?? [...this.active.values()].find((c) => c.config === config)?.feeClaimer ?? null;
     const was = this.isFollowed(config, feeClaimer);
     this.followedConfigs.delete(config);
+    this.successors.delete(config);
     this.removed.configs.add(config);
     if (feeClaimer) { this.followedClaimers.delete(feeClaimer); this.removed.claimers.add(feeClaimer); }
     // Ses exécutants ne rendent plus ses lancements « suivis ».
     const creators = new Set(await this.launches.distinct('creator', { config }));
     for (const a of creators) this.executors.delete(a);
     let stopped = 0;
-    for (const c of this.active.values()) if (c.config === config && c.followed) { c.followed = false; stopped++; await this.launches.updateOne({ _id: c._id }, { $set: { followed: false } }); }
+    for (const c of this.active.values()) if (c.config === config && c.followed) { c.followed = false; c.root = null; stopped++; await this.launches.updateOne({ _id: c._id }, { $set: { followed: false, root: null } }); }
     await this.#saveFollowed();
     log.notice(`Usines à tokens : alertes coupées pour l'usine ${config}`);
     return { config, was, stopped };
@@ -771,6 +831,20 @@ export function formatOperators(snap, now = Date.now()) {
 
 const ago = (d, now) => { const m = Math.round((now - new Date(d)) / 60000); return m < 60 ? `il y a ${m} min` : m < 1440 ? `il y a ${Math.round(m / 60)} h` : `il y a ${Math.round(m / 1440)} j`; };
 
+// Une usine suivie réapparaît avec une nouvelle config.
+export function formatSuccession(c, link, hops, real) {
+  const code = OperatorWatch.code(c.config);
+  const why = link.via === 'argent'
+    ? `La piste de l'argent mène à un ancien exécutant de cette usine, en ${hops.length} étape(s) (${hops.at(-1).sol.toFixed(1)} SOL au départ, ${hops[0].sol.toFixed(1)} SOL à l'arrivée).`
+    : `Même ${link.via} qu'un ancien lancement de cette usine.`;
+  return [
+    `🔁 <b>L'usine ${link.root} a une nouvelle config : ${code}</b>`,
+    why,
+    `Token : <code>${esc(c._id)}</code>\nCourbe ${c.thresholdSol} SOL · config <code>${esc(c.config)}</code>`,
+    `Alertes et papier continuent dessus.${real ? ` Le RÉEL n'achète pas encore sur cette config : /reel_usine_${code} pour l'autoriser.` : ''} /oublier_${code} si c'est une erreur.`,
+  ].join('\n\n');
+}
+
 // /suivies : toutes les usines dont les nouveaux tokens sont alertés (et pris en paper trading).
 export function formatFollowed(r, paper = null, now = Date.now()) {
   if (!r.factories.length && !r.idleClaimers.length) return ['✅ <b>Usines suivies</b> : aucune. /usines pour en choisir une.'];
@@ -778,7 +852,7 @@ export function formatFollowed(r, paper = null, now = Date.now()) {
   for (const f of r.factories) {
     const pp = paper ? [...paper.byFactory.entries()].filter(([k]) => k.endsWith(`|${f.code}`)).map(([k, x]) => `${esc(paper.label(k.split('|')[0]))} ${x.n} trade(s) ${x.pnl >= 0 ? '+' : ''}${x.pnl.toFixed(3)} SOL`) : [];
     blocks.push([
-      `${f.running ? '🟢' : '⚪'} <b>${f.code}</b>${f.thresholdSol ? ` · courbe ${f.thresholdSol} SOL` : ''}${f.by === 'bénéficiaire' ? ' · suivie par son bénéficiaire' : ''}`,
+      `${f.running ? '🟢' : '⚪'} <b>${f.code}</b>${f.thresholdSol ? ` · courbe ${f.thresholdSol} SOL` : ''}${f.by === 'bénéficiaire' ? ' · suivie par son bénéficiaire' : ''}${f.root ? ` · 🔁 nouvelle config de ${f.root}` : ''}`,
       `${f.running ? `${f.running} cycle(s) en cours · ` : ''}${f.day} lancement(s) en 24 h, ${f.week} en 7 j (${f.graduated} gradué(s))${f.lastAt ? ` · dernier ${ago(f.lastAt, now)}` : ' · aucun lancement vu en 7 j'}`,
       pp.length ? `📝 7 j :\n  ${pp.join('\n  ')}` : null,
       `<code>${esc(f.config)}</code>`,

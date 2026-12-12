@@ -88,8 +88,8 @@ export class PaperTrader {
     if (!this.C.enabled) return [];
     const out = [];
     for (const v of this.C.variants.filter((x) => x.entry === kind)) {
-      // Usine non suivie : seulement si la variante la cite.
-      if (v.factories ? !v.factories.includes(c.config.slice(0, 8).toLowerCase()) : c.followed === false) continue;
+      // Usine non suivie : seulement si la variante la cite. c.root : usine d'origine d'une nouvelle config.
+      if (v.factories ? !v.factories.some((f) => f === c.config.slice(0, 8).toLowerCase() || f === c.root) : c.followed === false) continue;
       if (v.silenceMs && (!this.feed || !c.dammPool)) continue;
       const _id = `${v.id}:${c._id}`;
       if (this.open.has(_id) || await this.trades.findOne({ _id }, { projection: { _id: 1 } })) continue;

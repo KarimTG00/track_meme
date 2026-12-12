@@ -222,6 +222,8 @@ Positions **simulées** (aucun argent) sur les usines suivies avec `/suivre_code
 
 **`/suivies`** : toutes les usines suivies, même sans cycle en cours (lancements 24 h / 7 j, gradués, dernier lancement, résultat papier sur 7 j, `/oublier_code`).
 
+**Usine qui change de config** : l'exécutant change à chaque token, le bot reconnaît l'usine à sa config. Si une config jamais vue apparaît, il remonte l'argent de son exécutant ; s'il arrive à une usine suivie, il envoie un message 🔁 et continue les alertes et le papier. Le réel attend `/reel_usine_code`. `/oublier_code` si le lien est faux. Limite : piste perdue si l'argent passe par une plateforme d'échange.
+
 Messages 📝 (silencieux, en réponse à l'alerte) à l'achat et à la vente ; **`/papier [jours]`** : résultats par stratégie et par usine, positions en cours, dernières ventes. Collection `paper_trades`. Option `--no-paper`. Le trading réel n'est pas branché.
 
 ### Trading réel (coupé par défaut)

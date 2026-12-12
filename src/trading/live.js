@@ -29,6 +29,8 @@ export class LiveTrader {
     this.settings = db.collection(collections.settings ?? 'live_settings');
     this.paper = db.collection(collections.paper ?? 'paper_trades');
     this.telegram = telegram;
+    this.watch = watch;
+    this.allowed = new Set(); // nouvelles configs d'une usine autorisées par l'utilisateur (/reel_usine_code)
     this.C = config;
     this.url = watch?.rpcUrl;
     this.fetch = fetchImpl;
@@ -58,6 +60,7 @@ export class LiveTrader {
     const s = await this.settings.findOne({ _id: 'state' });
     this.on = !!s?.on && !!this.wallet;
     this.resets = s?.resets ?? [];
+    this.allowed = new Set(s?.allowed ?? []);
     await this.#refreshMoney();
     for (const t of await this.trades.find({ status: { $in: ['pending', ...ENGAGED] } }).toArray()) {
       // Achat pas encore envoyé au moment de l'arrêt : abandonné.
@@ -106,6 +109,19 @@ export class LiveTrader {
     await this.#refreshMoney();
     log.notice(`Trading RÉEL activé : capital ${mise.toFixed(4)} SOL`);
     return { balance };
+  }
+
+  // Nouvelle config d'une usine du réel (lien trouvé par l'observation) : achats seulement après l'accord de l'utilisateur.
+  async allowFactory(code) {
+    const want = String(code ?? '').toLowerCase();
+    if (this.C.factories.includes(want) || this.allowed.has(want)) return { already: true };
+    const link = [...(this.watch?.successors?.values() ?? [])].find((x) => x.config.slice(0, 8).toLowerCase() === want);
+    if (!link) return { error: `« ${want} » n'est pas une nouvelle config d'une usine suivie` };
+    if (!this.C.factories.includes(link.root)) return { error: `l'usine ${link.root} n'est pas dans le trading réel` };
+    await this.settings.updateOne({ _id: 'state' }, { $set: { allowed: [...this.allowed, want] } }, { upsert: true });
+    this.allowed.add(want);
+    log.notice(`Trading RÉEL autorisé sur la config ${link.config} (${link.root})`);
+    return { root: link.root };
   }
 
   // Plus aucun achat ; les positions ouvertes gardent leur règle de sortie.
@@ -218,7 +234,8 @@ export class LiveTrader {
   // Graduation d'une usine suivie (appelé par l'observation, sans attendre).
   async onGraduation(c, now = Date.now()) {
     if (!this.on || !this.wallet || !this.feed || !c.dammPool) return null;
-    if (!this.C.factories.includes(c.config.slice(0, 8).toLowerCase())) return null;
+    const code = c.config.slice(0, 8).toLowerCase();
+    if (!this.C.factories.includes(code) && !(this.allowed.has(code) && this.C.factories.includes(c.root))) return null;
     if (this.open.has(c._id) || this.open.size >= this.C.maxOpen || this.money.empty) return null;
     const t = { _id: c._id, config: c.config, decimals: c.decimals, wallet: this.wallet.address, stakeSol: Math.floor(this.money.capital * 1e6) / 1e6, alertMessageId: c.messageId ?? null, status: 'pending', signalAt: new Date(now), buyFrom: new Date(new Date(c.migratedAt ?? now).getTime() + this.C.entryDelaySec * 1000), pool: { pool: c.dammPool, mint: c._id }, txs: [] };
     this.open.set(c._id, t); // place réservée tout de suite
@@ -551,7 +568,7 @@ export class LiveTrader {
     const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
     return {
       days, on: this.on, wallet: this.wallet?.address ?? null, walletError: this.walletError, balance: this.wallet ? await this.balance().catch(() => null) : null,
-      money: await this.#refreshMoney(), config: this.C, open: [...this.open.values()], recent: docs.slice(0, 8), n: real.length, failedBuys: docs.length - real.length,
+      money: await this.#refreshMoney(), config: this.C, allowed: [...this.allowed], open: [...this.open.values()], recent: docs.slice(0, 8), n: real.length, failedBuys: docs.length - real.length,
       wins: real.filter((d) => d.pnlSol > 0).length, rugs: real.filter((d) => d.rug).length, pnl: docs.reduce((a, d) => a + (d.pnlSol ?? 0), 0), day: await this.#dayPnl(now),
       sellMs: real.map((d) => d.sellMs).filter((x) => x != null), buyMs: median(real.map((d) => d.buyMs).filter((x) => x != null)),
       compared: same.length, realAvg: avg(same.map((d) => d.pnlPct)), paperAvg: PAPER.map((v) => avg(same.map((d) => paper.get(`${v}:${d._id}`)))),
@@ -563,7 +580,7 @@ export function formatLive(s) {
   const blocks = [[
     `💶 <b>Trading RÉEL</b> : ${s.on ? '🟢 actif' : '⚪ arrêté'} · capital en jeu <b>${s.money.capital.toFixed(4)} SOL</b> · mis de côté <b>${s.money.aside.toFixed(4)} SOL</b>`,
     s.wallet ? `Portefeuille <code>${s.wallet}</code> · solde ${s.balance == null ? '?' : `${s.balance.toFixed(4)} SOL`}` : `❌ ${esc(s.walletError ?? 'SOLANA_PRIVATE_KEY absente sur Railway')}`,
-    `Usines : ${s.config.factories.join(', ')} · ${s.config.maxOpen} position(s) au plus · perte maximale ${s.config.maxDailyLossSol} SOL sur 24 h (résultat 24 h : ${sol(s.day)})`,
+    `Usines : ${[...s.config.factories, ...s.allowed].join(', ')} · ${s.config.maxOpen} position(s) au plus · perte maximale ${s.config.maxDailyLossSol} SOL sur 24 h (résultat 24 h : ${sol(s.day)})`,
     `${s.on ? '/reel_off pour arrêter les achats' : `/reel_on pour activer (/reel_on ${s.config.stakeSol} pour repartir d'un montant)`} · /reel_vendre pour tout vendre`,
   ].join('\n')];
   if (s.n) {

@@ -64,6 +64,7 @@ Repérer les actus chaudes, les faire analyser par une IA (score et tickers prob
 - [ ] Après quelques jours : `npm run narratives:results` (groupes 🔥 confirmées / ⏳ concentrées sans actu) pour voir si l'actu améliore vraiment le résultat
 
 ### Usines à tokens : à surveiller
+- [ ] Premier message 🔁 (nouvelle config reliée) : vérifier que la nouvelle config a le même comportement (silence avant le retrait) avant `/reel_usine_code`
 - [ ] Variantes papier « silence » : après une trentaine de tokens, comparer `silence-1s` / `2s` / `3s` dans `/papier`, l'avance médiane et les faux signaux. Le réel (`/reel`) mesure le délai d'une vraie vente
 - [ ] Réel : l'utilisateur crée un portefeuille dédié, met `SOLANA_PRIVATE_KEY` dans Railway et envoie `/reel_on`. Après 10 à 20 trades : délai médian, part sous 1 / 2 / 3 s, écart avec le papier. Si trop lent : envoi par Helius Sender ou Jito
 - [ ] Après 1 à 2 semaines : regarder dans `operator_launches` si la coupure suit un seuil (SOL dans le pool, durée, pic). Sinon, s'en tenir à l'écart
@@ -139,6 +140,7 @@ src/
   study/token-study.js       étude de TOUS les nouveaux tokens pump.fun (collection token_study) : multiples, holders, instantanés
   operators/paper.js         paper trading sur les usines suivies : variantes de config/trading.json (paliers, suiveur, silence), /papier
   operators/capital.js       capital réinvesti : moitié des gains rejouée, moitié de côté
+  operators/trail.js         piste de l'argent entre exécutants : relie une nouvelle config à une usine suivie
   operators/poolfeed.js      écoute en direct des pools finaux (WebSocket) pour les variantes « silence »
   trading/solana.js          transactions Solana sans dépendance : clé, signature, achat / vente sur un pool DAMM v2
   trading/live.js            trading réel (règle silence), /reel, /reel_on, /reel_off, /reel_vendre ; collections live_trades, live_settings
@@ -165,6 +167,10 @@ scripts/
 ```
 
 ## Journal des modifications
+
+### 2026-12-13
+- **Suivre une usine qui change de config : la piste de l'argent** (demande de l'utilisateur). L'exécutant change déjà à chaque token (206 pour 206 lancements de 2rzaqpgs) ; c'est la config qui identifie l'usine. Le SOL passe d'un exécutant au suivant par 3 à 10 étapes (18 pistes sur 20 retrouvées ; les 2 autres finissent sur un portefeuille très actif). `src/operators/trail.js` (`traceBack`) et `OperatorWatch.#findOrigin` : aux 3 premiers lancements d'une config jamais vue, recherche par exécutant, puis bénéficiaire, puis argent. Si le lien mène à une usine suivie : config suivie automatiquement (`successors` dans `operator_executors/__followed`, champ `root` sur le lancement), message 🔁, papier continué ; le **réel attend `/reel_usine_code`** (`allowed` dans `live_settings`). `/oublier_code` coupe le lien. Testé en déguisant de vrais lancements : 4 usines sur 4 reliées en 1 à 13 s (13 à 72 appels), 7 usines témoins non rattachées. Pas encore vu sur un vrai changement de config ; origine de `6pk2jkmj` non retrouvée.
+- **Le silence vient-il de leur ordre de retrait en attente ?** (question de l'utilisateur, lecture seule) Non : sur 9 rugs mesurés (8 de 2rzaqpgs, 1 de dhsgsoiw), le blockhash du retrait a 10 à 13 slots (~2 s), comme leurs échanges normaux (4 à 17), alors que le dernier échange date de 14 à 91 slots. L'ordre est donc fabriqué après le début du silence ; dans le pire cas (silence de 14 slots), 3 slots après.
 
 ### 2026-12-12
 - **Réel limité à `2rzaqpgs`, papier sur les quatre usines à silence** (demande de l'utilisateur) : `live.factories` = `2rzaqpgs`. Variantes silence sur `2rzaqpgs`, `dhsgsoiw`, `4tsnwymu` et `6pk2jkmj` (ajoutée aussi aux usines suivies, donc alertes Telegram). `axwlfkfb`, `57swh7tr` et `fl2qfjim` restent exclues : silence non exploitable.
