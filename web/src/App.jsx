@@ -3,12 +3,12 @@ import { LineChart, Spark } from './charts.jsx';
 
 // Variantes (config du bot) : couleur selon leur ordre dans la config, fixe quel que soit le filtre.
 let VARS = new Map();
-const setVariants = (list = []) => { VARS = new Map(list.map((v, i) => [v.id, { ...v, color: `var(--series-${Math.min(i + 1, 8)})` }])); };
+const setVariants = (list = []) => { VARS = new Map(list.map((v, i) => [v.id, { ...v, color: v.capital ? 'var(--text)' : `var(--series-${Math.min(i + 1, 8)})` }])); }; // capital réinvesti : encre, pas une 9e couleur
 const vlabel = (id) => VARS.get(id)?.label ?? id;
 const vcolor = (id) => VARS.get(id)?.color ?? 'var(--text-2)';
 const rulesOf = (t) => t.rules ?? VARS.get(t.variant) ?? {};
 const rulesText = (r) => [
-  ...(r.ladder ?? []).map((l) => `${Math.round(l.sell * 100)} % vendus à ${pct(l.at, 0)}`),
+  ...(r.ladderEvery ? [`${Math.round(r.ladderEvery.sell * 100)} % vendus tous les ${pct(r.ladderEvery.pct, 0)}`] : (r.ladder ?? []).map((l) => `${Math.round(l.sell * 100)} % vendus à ${pct(l.at, 0)}`)),
   r.trailFrom != null && `${r.ladder?.length ? 'reste' : 'tout'} vendu si recul de ${r.trail} pts après ${pct(r.trailFrom, 0)}`,
   r.takeProfitPct != null && `objectif ${pct(r.takeProfitPct, 0)}`,
   r.stopLossPct != null && `stop ${pct(-r.stopLossPct, 0)}`,
@@ -16,7 +16,7 @@ const rulesText = (r) => [
   r.silenceMs && `achat ${r.entryDelaySec} s après la graduation, vente après ${(r.silenceMs / 1000).toFixed(1).replace('.', ',')} s sans échange sur le pool, ordres remplis en ${r.execSec} s`,
 ].filter(Boolean).join(' · ');
 // Niveaux à tracer : paliers et éventuels objectif / stop.
-const levels = (r) => [...(r.ladder ?? []).map((l) => ({ y: l.at, label: `palier ${pct(l.at, 0)}`, kind: 'good' })), ...(r.takeProfitPct != null ? [{ y: r.takeProfitPct, label: `objectif ${pct(r.takeProfitPct, 0)}`, kind: 'good' }] : []), ...(r.stopLossPct != null ? [{ y: -r.stopLossPct, label: `stop ${pct(-r.stopLossPct, 0)}`, kind: 'critical' }] : [])];
+const levels = (r, peak = 0) => [...(r.ladder ?? []).filter((l) => !r.ladderEvery || l.at <= Math.max(0, peak) + r.ladderEvery.pct).map((l) => ({ y: l.at, label: `palier ${pct(l.at, 0)}`, kind: 'good' })), ...(r.takeProfitPct != null ? [{ y: r.takeProfitPct, label: `objectif ${pct(r.takeProfitPct, 0)}`, kind: 'good' }] : []), ...(r.stopLossPct != null ? [{ y: -r.stopLossPct, label: `stop ${pct(-r.stopLossPct, 0)}`, kind: 'critical' }] : [])];
 const pct = (x, d = 1) => (x == null ? '–' : `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(d)} %`);
 const sol = (x, d = 4) => (x == null ? '–' : `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(d)} SOL`);
 const short = (m) => `${m.slice(0, 4)}…${m.slice(-4)}`;
@@ -28,6 +28,62 @@ async function api(path) {
   const r = await fetch(path, { cache: 'no-store' });
   if (!r.ok) throw new Error(`${r.status}`);
   return r.json();
+}
+
+// Vente à la demande : un premier appui arme le bouton, le second confirme (5 s pour se décider).
+function SellButton({ t, kind, onDone }) {
+  const [step, setStep] = useState('idle');
+  const [error, setError] = useState(null);
+  useEffect(() => { if (step !== 'confirm') return undefined; const x = setTimeout(() => setStep('idle'), 5000); return () => clearTimeout(x); }, [step]);
+  if (!['pending', 'buying', 'open'].includes(t.status)) return <span className="muted small">vente en cours…</span>;
+  const waiting = t.status === 'pending';
+  const click = async (e) => {
+    e.stopPropagation();
+    if (step === 'idle') { setError(null); setStep('confirm'); return; }
+    if (step !== 'confirm') return;
+    setStep('sending');
+    try {
+      const r = await fetch('/api/sell', { method: 'POST', headers: { 'content-type': 'application/json', 'x-track-meme': '1' }, body: JSON.stringify({ id: t.id, kind }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error ?? `erreur ${r.status}`);
+      setStep('sent');
+      onDone?.();
+    } catch (err) { setError(err.message); setStep('idle'); }
+  };
+  const label = { idle: waiting ? "Annuler l'achat" : 'Vendre', confirm: waiting ? "Confirmer l'annulation" : `Confirmer la vente${kind === 'real' ? ' réelle' : ''}`, sending: 'Envoi…', sent: 'Demande envoyée' }[step];
+  return <span className="sell"><button type="button" className={`sell-btn ${step === 'confirm' ? 'armed' : ''}`} onClick={click} disabled={step === 'sending' || step === 'sent'}>{label}</button>{error && <span className="neg small" role="alert">{error}</span>}</span>;
+}
+
+// Trading réel : capital, position en cours (avec vente à la demande) et derniers trades.
+function Real({ real, now, onDone }) {
+  if (!real || (!real.ready && !real.recent.length)) return null;
+  const m = real.money;
+  const label = { pending: 'achat à venir', buying: 'achat envoyé', open: 'en position', selling: 'vente en cours' };
+  return (
+    <section className="card real">
+      <h2>Trading réel <span className={real.on ? 'live' : 'muted'}>● {real.on ? 'actif' : 'arrêté (/reel_on sur Telegram)'}</span></h2>
+      <div className="tiles small">
+        <Tile label="Capital en jeu" value={`${m.capital.toFixed(4)} SOL`} sub="mise du prochain trade" />
+        <Tile label="Mis de côté" value={`${m.aside.toFixed(4)} SOL`} sub="moitié des gains, plus jouée" />
+        <Tile label="Résultat net" value={<span className={m.net >= 0 ? 'pos' : 'neg'}>{sol(m.net)}</span>} sub={`${m.n} trade${m.n > 1 ? 's' : ''}, frais compris`} />
+      </div>
+      <div className="open-grid">
+        {real.open.map((t) => (
+          <div key={t.id} className="position">
+            <div className="pos-head"><span className="strategy">{label[t.status] ?? t.status}</span><code>{short(t.mint)}</code><span className="muted">{t.factory}</span></div>
+            {t.openedAt && <><div className="pos-main"><Result v={t.lastPct} big /><span className="muted">token au plus haut {pct(t.peakPct)}</span></div>{t.spark.length > 1 && <Spark values={t.spark} levels={[]} />}</>}
+            <div className="pos-foot"><span>{t.stakeSol.toFixed(4)} SOL{t.leftPct < 100 ? ` · ${t.leftPct} % en jeu, ${t.realizedSol.toFixed(4)} SOL encaissés` : ''}</span><span>{t.openedAt ? mins(now - new Date(t.openedAt).getTime()) : ''}</span></div>
+            <SellButton t={t} kind="real" onDone={onDone} />
+          </div>
+        ))}
+      </div>
+      {!real.open.length && <p className="muted">Aucune position réelle en cours.</p>}
+      {real.recent.length > 0 && <div className="table-wrap"><table>
+        <thead><tr><th>Vente</th><th>Token</th><th>Usine</th><th className="num">Mise</th><th className="num">Résultat</th><th className="num">SOL</th><th className="num">Délai de vente</th><th>Raison</th></tr></thead>
+        <tbody>{real.recent.map((t) => <tr key={t.id}><td>{dateTime(t.closedAt)}</td><td><code>{short(t.mint)}</code></td><td>{t.factory}</td><td className="num">{t.stakeSol.toFixed(3)}</td><td className="num"><Result v={t.pnlPct} /></td><td className="num">{sol(t.pnlSol)}</td><td className="num">{t.sellMs == null ? '–' : `${(t.sellMs / 1000).toFixed(1).replace('.', ',')} s`}</td><td className="reason">{t.exitReason}</td></tr>)}</tbody>
+      </table></div>}
+    </section>
+  );
 }
 
 // Résultat d'un trade : icône + signe + couleur d'état (jamais la couleur seule).
@@ -85,14 +141,14 @@ function Cumulative({ trades, variants }) {
   );
 }
 
-function OpenPositions({ open, now, onSelect }) {
+function OpenPositions({ open, now, onSelect, onDone }) {
   return (
     <section className="card">
       <h2>Positions en cours <span className="live" aria-label="mise à jour en direct">● direct</span></h2>
       {!open.length && <p className="muted">Aucune position ouverte. Une position s'ouvre à chaque nouveau token d'une usine suivie (/suivre_code sur Telegram).</p>}
       <div className="open-grid">
         {open.map((t) => (
-          <button key={t.id} className="position" onClick={() => onSelect(t.id)}>
+          <div key={t.id} className="position clickable" role="button" tabIndex={0} onClick={() => onSelect(t.id)} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && onSelect(t.id)}>
             <div className="pos-head">
               <span className="strategy"><i className="dot" style={{ background: vcolor(t.variant) }} />{vlabel(t.variant)}</span>
               <code>{short(t.mint)}</code>
@@ -100,10 +156,11 @@ function OpenPositions({ open, now, onSelect }) {
             </div>
             {t.status === 'pending' ? <p className="muted">Achat en attente du prochain relevé…</p> : <>
               <div className="pos-main"><Result v={t.lastPct} big /><span className="muted">token au plus haut {pct(t.peakPct)}</span></div>
-              <Spark values={t.spark} levels={levels(rulesOf(t)).map((l) => l.y)} />
+              <Spark values={t.spark} levels={levels(rulesOf(t), t.peakPct).map((l) => l.y)} />
               <div className="pos-foot"><span>{t.status === 'closing' ? 'vente en cours…' : t.phase ?? ''}{t.leftPct < 100 ? ` · ${t.leftPct} % en jeu, ${t.realizedSol.toFixed(3)} SOL encaissés` : ''}</span><span>{mins(now - new Date(t.openedAt).getTime())}</span></div>
             </>}
-          </button>
+            <SellButton t={t} kind="paper" onDone={onDone} />
+          </div>
         ))}
       </div>
     </section>
@@ -156,7 +213,7 @@ function History({ trades, onSelect, filters, setFilters, factories, variants })
   );
 }
 
-function Detail({ id, onClose, live }) {
+function Detail({ id, onClose, live, onDone }) {
   const [t, setT] = useState(null);
   useEffect(() => {
     let stop = false;
@@ -186,10 +243,11 @@ function Detail({ id, onClose, live }) {
             <Tile label="Achat" value={t.openedAt ? time(t.openedAt) : '–'} sub={t.entryPhase ?? ''} />
             <Tile label={t.status === 'closed' ? 'Durée' : 'Depuis'} value={t.status === 'closed' ? `${t.holdMin?.toFixed(1)} min` : t.openedAt ? mins(Date.now() - start) : '–'} sub={t.exitReason ?? ''} />
           </div>
+          {t.status !== 'closed' && t.status !== 'cancelled' && <p><SellButton t={t} kind="paper" onDone={onDone} /></p>}
           <h3>Hausse du token pour la position entière achetée, en % de la mise (frais et impact de prix compris). Les paliers et le suiveur se déclenchent sur cette courbe ; le résultat réel tient compte des ventes partielles.</h3>
           <LineChart series={[{ name: 'position', color: vcolor(t.variant), points: pts }]} height={280} endLabels={false}
             xFmt={(x) => `${x.toFixed(1)} min`} yFmt={(y) => pct(y, 0)} bands={bands}
-            refs={levels(rulesOf(t))}
+            refs={levels(rulesOf(t), t.peakPct)}
             markers={[...(t.sells ?? []).map((x) => { const near = pts.reduce((b, p) => (Math.abs(p.x - (x.t - start) / 60000) < Math.abs(b.x - (x.t - start) / 60000) ? p : b), pts[0]); return near && { x: near.x, y: near.y, color: 'var(--good)' }; }).filter(Boolean), ...(last && t.status === 'closed' ? [{ x: last.x, y: last.y, color: last.y > 0 ? 'var(--good)' : 'var(--critical)' }] : [])]}
             tooltip={(h) => { const p = h.rows[0].p; return <><div className="tt-title">{p.x.toFixed(2)} min après l'achat</div><div className="tt-row">{p.ph === 'c' ? 'sur la courbe' : p.ph === 'f' ? 'pool final' : 'vente'}<b>{pct(p.y)}</b></div></>; }} />
           {(t.sells ?? []).length > 0 && <p className="muted small">Ventes partielles (points verts) : {t.sells.map((x) => `${Math.round(x.frac * 100)} % au palier ${x.label} (${x.sol.toFixed(4)} SOL)`).join(' · ')}</p>}
@@ -226,13 +284,14 @@ export default function App() {
     <div className="app">
       <header>
         <h1>Paper trading · usines à tokens</h1>
-        <span className="muted small">Positions simulées sur les prix on-chain, sans argent{error ? <b className="neg"> · connexion perdue ({error})</b> : ''}</span>
+        <span className="muted small">Positions simulées sur les prix on-chain{state?.real?.ready ? ', et trading réel' : ', sans argent'}{error ? <b className="neg"> · connexion perdue ({error})</b> : ''}</span>
       </header>
       <Summary trades={history} config={state?.config} open={open} />
-      {state && <OpenPositions open={open} now={now} onSelect={setSelected} />}
+      {state && <Real real={state.real} now={now} onDone={loadState} />}
+      {state && <OpenPositions open={open} now={now} onSelect={setSelected} onDone={loadState} />}
       <Cumulative trades={history} variants={state?.config?.variants ?? []} />
       <History trades={history} onSelect={setSelected} filters={filters} setFilters={setFilters} factories={factories} variants={state?.config?.variants ?? []} />
-      {selected && <Detail id={selected} live={isOpen} onClose={() => setSelected(null)} />}
+      {selected && <Detail id={selected} live={isOpen} onDone={loadState} onClose={() => setSelected(null)} />}
     </div>
   );
 }

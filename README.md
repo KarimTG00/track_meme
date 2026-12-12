@@ -224,6 +224,20 @@ Positions **simulées** (aucun argent) sur les usines suivies avec `/suivre_code
 
 Messages 📝 (silencieux, en réponse à l'alerte) à l'achat et à la vente ; **`/papier [jours]`** : résultats par stratégie et par usine, positions en cours, dernières ventes. Collection `paper_trades`. Option `--no-paper`. Le trading réel n'est pas branché.
 
+### Trading réel (coupé par défaut)
+
+Même signal que les variantes papier « silence », avec de vrais ordres sur le pool Meteora, pour mesurer le délai réel d'une vente. Ces tokens ne s'échangent que sur ce pool : le bot signe avec un portefeuille Solana.
+
+1. Créer un portefeuille **neuf et dédié**, y mettre seulement ce qu'on accepte de perdre (au moins la mise + 0,02 SOL).
+2. Dans Railway, ajouter la variable `SOLANA_PRIVATE_KEY` (clé privée exportée, base58). Jamais dans le dépôt, ni dans Telegram, ni dans un chat.
+3. Sur Telegram : `/reel` pour vérifier l'adresse et le solde, puis `/reel_on` (ou `/reel_on 0.05` pour un autre capital de départ).
+
+Règle : 5 % de la position vendus tous les +10 %, le reste dès que les échanges s'arrêtent. Un seul trade à la fois, toujours avec le même argent : la moitié d'un gain s'ajoute à la mise suivante, l'autre moitié reste de côté dans le portefeuille ; une perte diminue la mise suivante. Capital épuisé : arrêt jusqu'à `/reel_on 0.1`. La variante papier `silence-capital` suit la même règle.
+
+Dans l'interface web, chaque position (papier ou réelle) a un bouton **Vendre** : un appui, puis un second pour confirmer.
+
+`/reel` : résultats, délai entre le signal et la vente, comparaison avec le papier 1 s / 2 s / 3 s sur les mêmes tokens. `/reel_off` : plus aucun achat. `/reel_vendre` : vendre maintenant. Réglages : section `live` de `config/trading.json` (mise, perte maximale sur 24 h, priorité des transactions). Option `--no-live`.
+
 ### Interface web du paper trading (`web/`, `src/web/server.js`)
 
 Page React pour suivre les positions en direct (rafraîchie toutes les 2 s, mini-courbe avec objectif et stop), le résultat cumulé par stratégie, et l'historique filtrable (période, stratégie, usine). Un clic sur un trade ouvre sa courbe complète (valeur de la position en % de la mise, zone « pool final » après la graduation).

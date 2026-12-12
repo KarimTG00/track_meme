@@ -75,6 +75,7 @@ Commandes Telegram
 - /fond : narratives de fond, vagues en cours, candidates
 - /narratives : narratives confirmées, concentrées et en formation
 - /suivis, /stop : suivis en temps réel
+- /reel : trading réel (coupé par défaut) ; /reel_on, /reel_off, /reel_vendre
 - /recap : matchs entre actus et tokens (à l'arrêt, voir ci-dessous)
 - /help
 

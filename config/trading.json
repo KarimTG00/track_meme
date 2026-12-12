@@ -1,5 +1,5 @@
 {
-  "_comment": "Prise de position automatique sur les usines à tokens suivies (/suivre_code). Le papier simule les achats et les ventes sur les vrais prix on-chain, sans argent. Le réel n'est pas encore branché.",
+  "_comment": "Prise de position automatique sur les usines à tokens suivies (/suivre_code). Le papier simule les achats et les ventes sur les vrais prix on-chain, sans argent. Le réel (section live) reste coupé tant que la clé n'est pas dans Railway et que /reel_on n'a pas été envoyé.",
   "paper": {
     "enabled": true,
     "_variants": "Règles testées en parallèle sur chaque token d'une usine suivie, sans stop ni objectif fixe (choix de l'utilisateur, 2026-12-12 : un rug tombe d'un coup, le stop ne protège pas, et un token peut baisser puis remonter). entry : creation (alerte 🏭, sur la courbe) ou graduation (alerte 🎓, pool final). ladder : paliers, sell = part de la position initiale vendue quand la valeur atteint at % ; trailFrom + trail : le reste est vendu si la position recule de trail points après avoir atteint trailFrom ; noGradMin : vente si le token n'a pas gradué après ce délai ; takeProfitPct / stopLossPct en option. notify : messages 📝 sur Telegram (les autres variantes sont visibles dans /papier et l'interface).",
@@ -95,7 +95,9 @@
         "label": "silence, vente en 1 s",
         "entry": "graduation",
         "factories": [
-          "2rzaqpgs"
+          "2rzaqpgs",
+          "dhsgsoiw",
+          "4tsnwymu"
         ],
         "entryDelaySec": 30,
         "silenceMs": 1700,
@@ -106,7 +108,9 @@
         "label": "silence, vente en 2 s",
         "entry": "graduation",
         "factories": [
-          "2rzaqpgs"
+          "2rzaqpgs",
+          "dhsgsoiw",
+          "4tsnwymu"
         ],
         "entryDelaySec": 30,
         "silenceMs": 1700,
@@ -118,13 +122,34 @@
         "label": "silence, vente en 3 s",
         "entry": "graduation",
         "factories": [
-          "2rzaqpgs"
+          "2rzaqpgs",
+          "dhsgsoiw",
+          "4tsnwymu"
         ],
         "entryDelaySec": 30,
         "silenceMs": 1700,
         "execSec": 3
+      },
+      {
+        "id": "silence-capital",
+        "label": "silence, 5 % tous les +10 %, capital réinvesti",
+        "entry": "graduation",
+        "factories": [
+          "2rzaqpgs",
+          "dhsgsoiw",
+          "4tsnwymu"
+        ],
+        "entryDelaySec": 30,
+        "silenceMs": 1700,
+        "execSec": 2,
+        "ladderEvery": { "pct": 10, "sell": 0.05 },
+        "capital": { "startSol": 0.1, "minSol": 0.01 },
+        "notify": true
       }
     ],
+    "_capital": "Règle de l'utilisateur (2026-12-12) : 5 % de la position de départ vendus tous les +10 %, le reste au silence ; un seul trade à la fois ; trade gagnant : moitié du gain ajoutée à la mise, moitié mise de côté ; trade perdant : on continue avec la somme diminuée. En papier, un capital tombé sous minSol repart de startSol (compté comme « épuisé »).",
+    "_partialCostSol": "Frais réseau d'une petite vente de palier (priorité basse).",
+    "partialCostSol": 0.00003,
     "stakeSol": 0.1,
     "_maxHoldMin": "Sécurité : vente au prix du moment si ni l'objectif ni le stop ne sont touchés après ce délai.",
     "maxHoldMin": 60,
@@ -133,6 +158,38 @@
     "feePct": 1,
     "txCostSol": 0.0005,
     "rugPoolSol": 0.5,
-    "_silence": "Variantes silence-1s / 2s / 3s (demande de l'utilisateur, 2026-12-12) : la flotte de portefeuilles de 2rzaqpgs cesse d'échanger environ 5 s avant le retrait de la liquidité. Achat entryDelaySec après la graduation, vente après silenceMs sans échange sur le pool (écoute directe). execSec : durée simulée de l'achat et de la vente (les trois variantes ne diffèrent que par elle). factories : usines concernées."
+    "_silence": "Variantes silence-1s / 2s / 3s (demande de l'utilisateur, 2026-12-12) : la flotte de portefeuilles de 2rzaqpgs cesse d'échanger environ 5 s avant le retrait de la liquidité. Achat entryDelaySec après la graduation, vente après silenceMs sans échange sur le pool (écoute directe). execSec : durée simulée de l'achat et de la vente (les trois variantes ne diffèrent que par elle). factories : usines concernées (dhsgsoiw et 4tsnwymu ajoutées le 2026-12-12 : même silence avant le retrait)."
+  },
+  "live": {
+    "_comment": "Trading RÉEL, règle silence (même signal que silence-1s / 2s / 3s), pour mesurer le délai d'une vraie vente. Trois verrous : SOLANA_PRIVATE_KEY dans Railway, enabled ici, /reel_on sur Telegram (coupé au départ). Vente envoyée dès le signal, sans attente ajoutée.",
+    "enabled": true,
+    "factories": ["2rzaqpgs", "dhsgsoiw", "4tsnwymu"],
+    "_stakeSol": "Capital de départ, réinvesti de trade en trade (même règle que la variante papier silence-capital). /reel_on 0.05 repart d'un autre montant, entre minStakeSol et maxStakeSol. Sous minStakeSol, le réel s'arrête.",
+    "stakeSol": 0.1,
+    "minStakeSol": 0.01,
+    "maxStakeSol": 0.1,
+    "maxOpen": 1,
+    "ladderEvery": { "pct": 10, "sell": 0.05 },
+    "partialPriorityLamports": 20000,
+    "_maxDailyLossSol": "Plus d'achat quand la perte nette des trades terminés sur 24 h atteint ce montant (utile si le capital est remis plusieurs fois dans la journée).",
+    "maxDailyLossSol": 0.2,
+    "reserveSol": 0.02,
+    "entryDelaySec": 30,
+    "silenceMs": 1700,
+    "maxHoldMin": 60,
+    "_blindSellSec": "Écoute du pool coupée pendant une position : vente après ce délai (le signal de sortie serait manqué).",
+    "blindSellSec": 15,
+    "minPoolSol": 5,
+    "deadPoolSol": 0.5,
+    "buySlippagePct": 15,
+    "sellSlippagePct": 30,
+    "_priority": "Frais de priorité par transaction, en lamports (100000 = 0,0001 SOL). Vente : multipliés par le numéro de l'essai, jusqu'à maxPriorityLamports.",
+    "buyPriorityLamports": 100000,
+    "sellPriorityLamports": 300000,
+    "maxPriorityLamports": 1500000,
+    "_sellRetryMs": "Vente pas passée après ce délai : nouvel essai avec plus de priorité (une seule peut réussir, le solde de jetons fait foi).",
+    "sellRetryMs": 2500,
+    "statusMs": 400,
+    "tickSec": 2
   }
 }

@@ -11,6 +11,7 @@
 //           --no-narratives (désactive le radar de narratives),
 //           --no-operators (désactive l'observation des usines à tokens Meteora),
 //           --no-paper (désactive le paper trading sur les usines suivies),
+//           --no-live (empêche tout achat et toute vente réels),
 //           --no-web (désactive l'interface web du paper trading)
 import { config } from './config.js';
 import { log } from './lib/logger.js';
@@ -39,6 +40,7 @@ import { NarrativeLive } from './narratives/live.js';
 import { NarrativeFond } from './narratives/fond.js';
 import { OperatorWatch, operatorsConfig } from './operators/watch.js';
 import { PaperTrader, tradingConfig } from './operators/paper.js';
+import { LiveTrader } from './trading/live.js';
 import { WebServer } from './web/server.js';
 
 const DRY = process.argv.includes('--dry-run');
@@ -63,6 +65,7 @@ if (DRY) {
   await NarrativeFond.ensureIndexes(db);
   await OperatorWatch.ensureIndexes(db);
   await PaperTrader.ensureIndexes(db);
+  await LiveTrader.ensureIndexes(db);
 }
 
 const startedAt = Date.now();
@@ -81,12 +84,15 @@ let live;
 let fond;
 let operators;
 let paper;
+let real;
 let telegram = null;
 
 // Usines à tokens (Meteora DBC) : alertes et suivi des cycles, Telegram branché plus bas s'il est configuré.
 if (!DRY && operatorsConfig.enabled && !process.argv.includes('--no-operators')) operators = new OperatorWatch(db);
 // Paper trading sur les usines suivies (positions simulées, sans argent).
 if (operators && tradingConfig.paper?.enabled && !process.argv.includes('--no-paper')) { paper = new PaperTrader(db, operators); operators.paper = paper; }
+// Trading réel (règle silence) : inactif sans SOLANA_PRIVATE_KEY et sans /reel_on.
+if (operators && tradingConfig.live?.enabled && !process.argv.includes('--no-live')) { real = new LiveTrader(db, operators); operators.live = real; }
 
 if (RUN_TOKENS) {
   tokens = new TokenCollector(DRY ? new DryRunStore() : new MongoTokenStore(db));
@@ -197,7 +203,8 @@ if (RUN_TOKENS && RUN_NEWS && !DRY && !process.argv.includes('--no-match')) {
     }
     if (operators) operators.telegram = telegram;
     if (paper) paper.telegram = telegram;
-    commands = new TelegramCommands(db, telegram, { radar, live, fond, operators, paper });
+    if (real) real.telegram = telegram;
+    commands = new TelegramCommands(db, telegram, { radar, live, fond, operators, paper, real });
     await commands.start();
     log.info('Alertes et commandes Telegram actives (/recap, /narratives, /fond, /operateur, /help)');
   }
@@ -226,12 +233,13 @@ if (RUN_TOKENS && RUN_NEWS && !DRY && !process.argv.includes('--no-match')) {
 
 await operators?.start();
 await paper?.start();
+await real?.start();
 // Interface web du paper trading (WEB_PASSWORD requis).
-const web = paper && !process.argv.includes('--no-web') ? new WebServer({ paper }) : null;
+const web = paper && !process.argv.includes('--no-web') ? new WebServer({ paper, real }) : null;
 if (web && !web.start()) web.server = null;
 
 {
-  const parts = [tokens && 'tokens', news && 'actus', analyzer && 'IA', matcher && 'matching', notifier && 'Telegram', tracker && 'suivi des résultats', study && 'étude de tous les tokens', radar && 'radar de narratives', fond && 'narratives de fond', live && 'suivi en temps réel des narratives', operators && 'usines à tokens Meteora', paper && 'paper trading'].filter(Boolean);
+  const parts = [tokens && 'tokens', news && 'actus', analyzer && 'IA', matcher && 'matching', notifier && 'Telegram', tracker && 'suivi des résultats', study && 'étude de tous les tokens', radar && 'radar de narratives', fond && 'narratives de fond', live && 'suivi en temps réel des narratives', operators && 'usines à tokens Meteora', paper && 'paper trading', real?.on && 'trading RÉEL'].filter(Boolean);
   log.notice(`track_meme démarré : ${parts.join(', ')}.` + (log.verbose ? '' : ' Seuls les problèmes et les alertes s\'affichent (--verbose ou LOG_LEVEL=info pour tout voir).'));
 }
 
@@ -253,6 +261,7 @@ async function shutdown(signal) {
   live?.stop();
   operators?.stop();
   paper?.stop();
+  real?.stop();
   web?.stop();
   // Laisse quelques secondes aux écritures en cours.
   await new Promise((r) => setTimeout(r, 2000));

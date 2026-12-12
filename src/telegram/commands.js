@@ -9,6 +9,7 @@ import { formatWatches } from '../narratives/live.js';
 import { formatFond } from '../narratives/fond.js';
 import { formatOperators, formatFactories, formatFollowed } from '../operators/watch.js';
 import { formatPaper } from '../operators/paper.js';
+import { formatLive } from '../trading/live.js';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -76,6 +77,7 @@ const HELP = [
   '/operateur : usines à tokens Meteora (cycles en cours, heure de coupure médiane, exécutants suivis)',
   '/suivies : toutes les usines suivies (activité 24 h / 7 j, paper trading), avec /oublier_code pour chacune',
   '/papier [jours] : paper trading sur les usines suivies (résultats par stratégie et par usine, positions en cours)',
+  '/reel [jours] : trading RÉEL (solde, délai des ventes, comparaison avec le papier) · /reel_on [capital] active, /reel_off arrête les achats, /reel_vendre vend tout',
   '/usines : usines qui ont un cycle en cours maintenant ; /suivre_code pour recevoir ses alertes, /oublier_code pour les couper',
   '/help : cette aide',
 ].join('\n');
@@ -97,7 +99,7 @@ function splitBlocks(blocks) {
 }
 
 export class TelegramCommands {
-  constructor(db, telegram, { radar = null, live = null, fond = null, operators = null, paper = null } = {}) {
+  constructor(db, telegram, { radar = null, live = null, fond = null, operators = null, paper = null, real = null } = {}) {
     this.tracking = db.collection('tracking');
     this.candidates = db.collection('candidates');
     this.radar = radar;
@@ -105,6 +107,7 @@ export class TelegramCommands {
     this.fond = fond;
     this.operators = operators;
     this.paper = paper;
+    this.real = real;
     this.telegram = telegram;
     this.stopped = false;
     this.offset = 0;
@@ -122,6 +125,7 @@ export class TelegramCommands {
       { command: 'usines', description: 'Usines avec un cycle en cours, à suivre au choix' },
       { command: 'suivies', description: 'Toutes les usines suivies' },
       { command: 'papier', description: 'Paper trading : résultats et positions en cours' },
+      { command: 'reel', description: 'Trading réel : état, solde, délai des ventes' },
       { command: 'help', description: 'Aide' },
     ]).catch((e) => log.warn(`Telegram : menu des commandes non enregistré (${e.message})`));
     this.#loop();
@@ -199,6 +203,25 @@ export class TelegramCommands {
         const days = Math.min(60, Math.max(1, Number(arg) || 7));
         const parts = this.paper ? formatPaper(await this.paper.summary(days)) : ['Paper trading désactivé.'];
         for (const part of splitBlocks(parts)) await this.telegram.sendMessage(part, { silent: true });
+      } else if (name === '/reel' || name.startsWith('/reel_')) {
+        this.stats.commands++;
+        const reply = (html) => this.telegram.sendMessage(html, { silent: true });
+        if (!this.real) {
+          await reply('Trading réel désactivé.');
+        } else if (name === '/reel_on') {
+          const r = await this.real.enable(arg ? Number(String(arg).replace(',', '.')) : null);
+          await reply(r.error ? `❌ Trading réel non activé : ${r.error}.` : `🟢 <b>Trading RÉEL activé</b> : ${this.real.money.capital.toFixed(4)} SOL en jeu, réinvestis à chaque trade (moitié des gains mise de côté), solde ${r.balance.toFixed(4)} SOL. Le prochain token gradué des usines concernées sera acheté avec de l'argent réel. /reel_off pour arrêter.`);
+        } else if (name === '/reel_off') {
+          await this.real.disable();
+          await reply(`⚪ <b>Trading réel arrêté</b> : plus aucun achat.${this.real.open.size ? ' La position en cours garde sa règle de sortie ; /reel_vendre pour la vendre maintenant.' : ''}`);
+        } else if (name === '/reel_vendre') {
+          const n = this.real.sellAll();
+          await reply(n ? `Vente de ${n} position(s) lancée.` : 'Aucune position réelle à vendre.');
+        } else if (name === '/reel') {
+          for (const part of splitBlocks(formatLive(await this.real.summary(Math.min(60, Math.max(1, Number(arg) || 7)))))) await reply(part);
+        } else {
+          await reply('Commande inconnue : /reel, /reel_on, /reel_off ou /reel_vendre.');
+        }
       } else if (name === '/suivies') {
         this.stats.commands++;
         const paper = this.paper ? await this.paper.summary(7) : null;

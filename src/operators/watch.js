@@ -663,6 +663,7 @@ export class OperatorWatch {
     log.notice(`Usines à tokens : graduation de ${c._id} après ${((new Date(c.migratedAt) - new Date(c.createdAt)) / 60000).toFixed(1)} min`);
     await this.launches.updateOne({ _id: c._id }, { $set: { graduated: true, migrationPrice: c.migrationPrice ?? null, poolSol: c.poolSol, maxPoolSol: c.maxPoolSol } });
     if (!c.followed) return;
+    this.live?.onGraduation(c).catch((e) => log.warn(`Réel : signal de graduation en échec (${e.message})`));
     await this.paper?.onSignal('graduation', c).catch((e) => log.warn(`Papier : signal de graduation en échec (${e.message})`));
     if (!this.telegram) return;
     const stats = await this.history(7, now, true, c.config);

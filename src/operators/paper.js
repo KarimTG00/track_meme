@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 import { log } from '../lib/logger.js';
 import { decodePool, decodeDamm, tokenAmount, priceOf } from './watch.js';
 import { PoolFeed } from './poolfeed.js';
+import { capitalOf } from './capital.js';
 
 export const tradingConfig = JSON.parse(readFileSync(new URL('../../config/trading.json', import.meta.url), 'utf8'));
 const P = tradingConfig.paper;
@@ -24,11 +25,13 @@ const LABEL = { creation: 'création +20 / −15 (ancienne règle)', graduation:
 const LEGACY = { takeProfitPct: 20, stopLossPct: 15, ladder: [], noGradMin: null, trailFrom: null, trail: null };
 // Variante d'un trade (les trades d'avant les variantes ont l'identifiant de leur entrée : creation / graduation).
 const variantOf = (t) => t.variant ?? t.strategy;
+// Paliers réguliers (ladderEvery : { pct, sell }) : sell de la position de départ vendu tous les pct % de hausse, jusqu'à épuisement.
+export const ladderFrom = (e) => (e ? Array.from({ length: Math.ceil(1 / e.sell - 1e-9) }, (_, i) => ({ at: e.pct * (i + 1), sell: e.sell })) : []);
 // Règles d'une variante, gardées sur le trade (un redémarrage ou un changement de config ne change pas une position ouverte).
-const rulesOf = (v) => ({ takeProfitPct: v.takeProfitPct ?? null, stopLossPct: v.stopLossPct ?? null, ladder: v.ladder ?? [], noGradMin: v.noGradMin ?? null, trailFrom: v.trailFrom ?? null, trail: v.trail ?? null, ...(v.silenceMs ? { silenceMs: v.silenceMs, execSec: v.execSec ?? 2, entryDelaySec: v.entryDelaySec ?? 0 } : {}) });
+const rulesOf = (v) => ({ takeProfitPct: v.takeProfitPct ?? null, stopLossPct: v.stopLossPct ?? null, ladder: v.ladder ?? ladderFrom(v.ladderEvery), ...(v.ladderEvery ? { ladderEvery: v.ladderEvery } : {}), noGradMin: v.noGradMin ?? null, trailFrom: v.trailFrom ?? null, trail: v.trail ?? null, ...(v.silenceMs ? { silenceMs: v.silenceMs, execSec: v.execSec ?? 2, entryDelaySec: v.entryDelaySec ?? 0 } : {}) });
 // Texte court des règles (messages Telegram).
 export const rulesText = (r) => [
-  ...(r.ladder ?? []).map((l) => `${Math.round(l.sell * 100)} % à ${pct(l.at)}`),
+  ...(r.ladderEvery ? [`${Math.round(r.ladderEvery.sell * 100)} % vendus tous les ${pct(r.ladderEvery.pct)}`] : (r.ladder ?? []).map((l) => `${Math.round(l.sell * 100)} % à ${pct(l.at)}`)),
   r.trailFrom != null && `${r.ladder?.length ? 'reste' : 'tout'} vendu si recul de ${r.trail} pts après ${pct(r.trailFrom)}`,
   r.takeProfitPct != null && `objectif ${pct(r.takeProfitPct)}`,
   r.stopLossPct != null && `stop ${pct(-r.stopLossPct)}`,
@@ -55,6 +58,7 @@ export class PaperTrader {
     this.stats = { opened: 0, closed: 0, errors: 0 };
     this.feed = feed ?? (watch?.wsUrl ? new PoolFeed({ url: watch.wsUrl }) : null);
     if (this.feed) this.feed.onUpdate = (address, s, swap) => this.onPool(address, s, swap);
+    this.reserved = new Set(); // variantes à un seul trade à la fois : achat en préparation
     this.pools = new Map(); // pool écouté -> { trades, orders, timer, idle, deadAt }
   }
 
@@ -88,18 +92,45 @@ export class PaperTrader {
       if (v.silenceMs && (!this.feed || !c.dammPool)) continue;
       const _id = `${v.id}:${c._id}`;
       if (this.open.has(_id) || await this.trades.findOne({ _id }, { projection: { _id: 1 } })) continue;
+      // Capital réinvesti : un seul trade à la fois, la mise dépend des trades précédents.
+      let stakeSol = this.C.stakeSol;
+      if (v.capital) {
+        const busy = () => [...this.open.values()].some((x) => variantOf(x) === v.id);
+        if (this.reserved.has(v.id) || busy()) continue;
+        this.reserved.add(v.id);
+        try { stakeSol = (await this.capital(v)).capital; } catch (e) { this.reserved.delete(v.id); throw e; }
+      }
       const t = {
         _id, strategy: kind, variant: v.id, rules: rulesOf(v), notify: !!v.notify, mint: c._id, config: c.config, pool: c.pool,
         dammPool: c.dammPool ?? null, solVault: c.solVault ?? null, decimals: c.decimals, alertMessageId: c.messageId ?? null,
-        signalAt: new Date(now), status: 'pending', stakeSol: this.C.stakeSol,
+        signalAt: new Date(now), status: 'pending', stakeSol,
         ...(v.silenceMs ? { buyFrom: new Date(new Date(c.migratedAt ?? now).getTime() + (v.entryDelaySec ?? 0) * 1000) } : {}),
       };
-      await this.trades.insertOne(t);
-      this.open.set(_id, t);
+      try { await this.trades.insertOne(t); this.open.set(_id, t); } finally { this.reserved.delete(v.id); }
       if (isSilence(t)) this.#listen(t);
       out.push(t);
     }
     return out;
+  }
+
+  // Capital en jeu, part mise de côté et remises à zéro d'une variante à capital réinvesti.
+  async capital(v) {
+    return capitalOf(await this.trades.find({ variant: v.id, status: 'closed' }, { projection: { pnlSol: 1, stakeSol: 1, closedAt: 1 } }).toArray(), { ...v.capital, restart: true });
+  }
+
+  // Vente demandée par l'utilisateur (bouton de l'interface) : remplie comme les autres, après le délai d'exécution.
+  async sellNow(id, now = Date.now()) {
+    const t = this.open.get(id);
+    if (!t) return { error: 'position déjà terminée' };
+    const reason = 'vente demandée dans l\'interface';
+    if (t.status === 'pending') { await this.#finish(t, { now, reason: 'achat annulé dans l\'interface', solOut: t.stakeSol, cancelled: true }); return { ok: true, cancelled: true }; }
+    if (t.status === 'closing') return { ok: true, already: true };
+    const ms = (t.rules?.execSec ?? 0) * 1000;
+    Object.assign(t, { status: 'closing', exitSignalAt: new Date(now), sellAt: new Date(now + ms), exitReason: reason, partial: null });
+    const g = isSilence(t) ? this.pools.get(t.dammPool) : null;
+    if (g) this.#order(g, ms, async () => { const m = this.#quoteOf(t); if (m && this.open.has(t._id)) await this.#fillSell(t, m, Date.now()); });
+    await this.trades.updateOne({ _id: t._id }, { $set: { status: 'closing', exitSignalAt: t.exitSignalAt, sellAt: t.sellAt, exitReason: reason, partial: null } });
+    return { ok: true };
   }
 
   // Règles de sortie d'une position (anciennes positions sans règles : celles de leur entrée dans la config).
@@ -272,6 +303,7 @@ export class PaperTrader {
     }
     // Vente en cours : remplie par l'écoute directe ; le relevé ne sert qu'en retard ou si le pool est déjà vidé.
     if (t.status === 'closing') return m.dead || now > new Date(t.sellAt ?? 0).getTime() + 1000 ? this.#fillSell(t, m, now) : null;
+    if (t.partial && !m.dead) { await this.#fillPartial(t, live ?? m, now); if (t.status !== 'open') return null; }
     return this.#check(t, m.dead ? m : live ?? m, now);
   }
 
@@ -310,9 +342,9 @@ export class PaperTrader {
 
   // Valeur de la position si on vendait maintenant (impact de prix et frais compris), en % de la mise.
   // SOL obtenus en vendant `tokens` maintenant (impact de prix, frais par opération et frais réseau compris).
-  #sellValue(tokens, m) {
+  #sellValue(tokens, m, costSol = this.C.txCostSol) {
     if (m.dead || tokens <= 0) return 0;
-    return Math.max(0, sellSol(tokens, m.price, m.R) * (1 - this.C.feePct / 100) - this.C.txCostSol);
+    return Math.max(0, sellSol(tokens, m.price, m.R) * (1 - this.C.feePct / 100) - costSol);
   }
 
   // Valeur de la position : gains déjà encaissés + ce que rapporterait la vente du reste maintenant.
@@ -358,14 +390,15 @@ export class PaperTrader {
     const { frac, label } = t.partial;
     t.partial = null;
     const tokens = Math.min(t.tokensLeft, t.tokens * frac);
-    const got = this.#sellValue(tokens, m);
+    const r = this.#rules(t);
+    const got = this.#sellValue(tokens, m, r.ladderEvery ? this.C.partialCostSol : undefined);
     t.tokensLeft -= tokens;
     t.realizedSol = (t.realizedSol ?? 0) + got;
     (t.sells ??= []).push({ t: now, frac, sol: got, label });
     await this.trades.updateOne({ _id: t._id }, { $set: { tokensLeft: t.tokensLeft, realizedSol: t.realizedSol, sells: t.sells, partial: null } });
     log.info(`Papier : vente partielle ${t._id} ${Math.round(frac * 100)} % (palier ${label})`);
     if (t.tokensLeft <= t.tokens * 1e-6) return this.#finish(t, { now, reason: `tout vendu par paliers (${t.sells.map((x) => x.label).join(', ')})`, solOut: t.realizedSol });
-    const r = this.#rules(t);
+    if (r.ladderEvery) return; // un message tous les +10 % serait du bruit : détail dans l'interface
     await this.#send(`📝 💰 <b>Papier · vente partielle (${esc(this.variantLabel(variantOf(t)))})</b> <code>${esc(t.mint)}</code>\n${Math.round(frac * 100)} % vendus au palier ${label} : ${got.toFixed(4)} SOL encaissés · encore ${Math.round((t.tokensLeft / t.tokens) * 100)} % en jeu${r.trailFrom != null ? `, vendus si recul de ${r.trail} pts` : ''}`, t);
   }
 
@@ -402,7 +435,7 @@ export class PaperTrader {
     const docs = await this.trades.find({ status: 'closed', closedAt: { $gte: new Date(now - days * 86400_000) } }).sort({ closedAt: -1 }).toArray();
     const group = (arr, key) => {
       const g = new Map();
-      for (const d of arr) { const k = key(d); const x = g.get(k) ?? { n: 0, wins: 0, pnl: 0, rugs: 0 }; x.n++; if (d.pnlSol > 0) x.wins++; if (d.rug ?? d.solOut === 0) x.rugs++; x.pnl += d.pnlSol; g.set(k, x); }
+      for (const d of arr) { const k = key(d); const x = g.get(k) ?? { n: 0, wins: 0, pnl: 0, rugs: 0, stake: 0 }; x.n++; x.stake += d.stakeSol; if (d.pnlSol > 0) x.wins++; if (d.rug ?? d.solOut === 0) x.rugs++; x.pnl += d.pnlSol; g.set(k, x); }
       return g;
     };
     const order = this.C.variants.map((v) => v.id);
@@ -411,15 +444,18 @@ export class PaperTrader {
     const leads = signals.filter((x) => !x.resumed && x.leadMs != null).map((x) => x.leadMs);
     const silence = signals.length ? { n: signals.length, followed: leads.length, resumed: signals.filter((x) => x.resumed).length, medianLeadMs: median(leads), leads } : null;
     const byVariant = new Map([...group(docs, variantOf).entries()].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])));
-    return { days, byVariant, byFactory: group(docs, (d) => `${variantOf(d)}|${d.config.slice(0, 8).toLowerCase()}`), open: [...this.open.values()], recent: docs.filter((d) => d.notify !== false).slice(0, 8), config: this.C, silence, label: (id) => this.variantLabel(id) };
+    const capital = [];
+    for (const v of this.C.variants.filter((x) => x.capital)) capital.push({ label: v.label, ...(await this.capital(v)) });
+    return { days, capital, byVariant, byFactory: group(docs, (d) => `${variantOf(d)}|${d.config.slice(0, 8).toLowerCase()}`), open: [...this.open.values()], recent: docs.filter((d) => d.notify !== false).slice(0, 8), config: this.C, silence, label: (id) => this.variantLabel(id) };
   }
 }
 
 export function formatPaper(s) {
-  const line = (label, x) => `${label} : ${x.n} trade(s), ${x.wins} gagnant(s) (${Math.round((x.wins / x.n) * 100)} %), ${x.rugs} rug(s) · <b>${sol(x.pnl)}</b> (${pct((x.pnl / (x.n * s.config.stakeSol)) * 100)} de la mise)`;
+  const line = (label, x) => `${label} : ${x.n} trade(s), ${x.wins} gagnant(s) (${Math.round((x.wins / x.n) * 100)} %), ${x.rugs} rug(s) · <b>${sol(x.pnl)}</b> (${pct((x.pnl / x.stake) * 100)} de la mise)`;
   const blocks = [`📝 <b>Paper trading</b> sur ${s.days} j · mise ${s.config.stakeSol} SOL · ${s.config.variants.length} variantes testées sur chaque token`];
   const vars = [...s.byVariant.entries()];
   blocks.push(vars.length ? '<b>Par variante</b>\n' + vars.map(([k, x]) => line(`• ${esc(s.label(k))}`, x)).join('\n') : 'Aucun trade terminé pour l\'instant.');
+  for (const c of s.capital) blocks.push(`<b>Capital réinvesti</b> (${esc(c.label)})\nEn jeu <b>${c.capital.toFixed(4)} SOL</b> · mis de côté <b>${c.aside.toFixed(4)} SOL</b> · ${c.n} trade(s) · ${c.ruins ? `capital épuisé ${c.ruins} fois, remis à la mise de départ à chaque fois · ` : ''}résultat net ${sol(c.net)}`);
   if (s.silence) blocks.push(`<b>Signal « silence »</b> : ${s.silence.n} signal(aux), ${s.silence.followed} suivi(s) du retrait, ${s.silence.resumed} faux (échanges repris)${s.silence.medianLeadMs != null ? ` · avance médiane <b>${(s.silence.medianLeadMs / 1000).toFixed(1)} s</b> pour vendre (${[1, 2, 3].map((x) => `${s.silence.leads.filter((l) => l > x * 1000).length} laissent plus de ${x} s`).join(', ')})` : ''}`);
   const fac = [...s.byFactory.entries()].sort((a, b) => a[0].split('|')[1].localeCompare(b[0].split('|')[1]) || s.config.variants.findIndex((v) => v.id === a[0].split('|')[0]) - s.config.variants.findIndex((v) => v.id === b[0].split('|')[0]));
   if (fac.length) blocks.push('<b>Par usine</b>\n' + fac.map(([k, x]) => { const [v, code] = k.split('|'); return line(`• ${code} · ${esc(s.label(v))}`, x); }).join('\n'));

@@ -49,7 +49,7 @@ a { color: var(--series-1); }
 .tiles.small .tile-value { font-size: 19px; }
 .tile-sub { font-size: 12px; color: var(--text-2); margin-top: 4px; }
 
-.result { font-weight: 600; font-variant-numeric: tabular-nums; display: inline-flex; gap: 4px; align-items: baseline; }
+.result { font-weight: 600; font-variant-numeric: tabular-nums; display: inline-flex; gap: 4px; align-items: baseline; white-space: nowrap; }
 .result span { font-size: 0.75em; }
 .result.good { color: var(--good-text); }
 .result.bad { color: var(--critical-text); }
@@ -62,8 +62,19 @@ a { color: var(--series-1); }
 .pos-head { display: flex; gap: 8px; align-items: center; font-size: 12.5px; }
 .pos-head .muted { margin-left: auto; }
 .strategy { display: inline-flex; align-items: center; }
-.pos-main { display: flex; align-items: baseline; justify-content: space-between; }
+.pos-main { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.pos-main .muted { font-size: 12px; text-align: right; }
 .pos-foot { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-2); }
+.position:not(.clickable) { cursor: default; }
+.real .tiles { margin-bottom: 12px; }
+.real .table-wrap { margin-top: 12px; }
+.real tbody tr { cursor: default; }
+.sell { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.sell-btn { font: inherit; font-size: 13px; font-weight: 600; min-height: 40px; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--axis); background: transparent; color: var(--text); cursor: pointer; }
+.sell-btn:hover { background: rgba(255, 255, 255, 0.06); }
+.sell-btn:focus-visible, .position:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
+.sell-btn.armed { background: #b92c2e; border-color: #b92c2e; color: #fff; }
+.sell-btn:disabled { opacity: 0.6; cursor: default; }
 .spark { width: 100%; }
 
 .chart { position: relative; width: 100%; }
@@ -86,7 +97,7 @@ a { color: var(--series-1); }
 .tt-row { display: flex; align-items: center; gap: 6px; }
 .tt-row i { width: 8px; height: 8px; border-radius: 50%; }
 .tt-row b { margin-left: auto; font-variant-numeric: tabular-nums; }
-.legend { display: flex; gap: 16px; font-size: 12.5px; color: var(--text-2); margin-top: 8px; }
+.legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 12.5px; color: var(--text-2); margin-top: 8px; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
 
 .history-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }

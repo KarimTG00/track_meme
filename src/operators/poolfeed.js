@@ -10,7 +10,7 @@ import { decodeDamm } from './watch.js';
 export const dammSol = (d) => Number((d.liquidity * d.sqrt) >> 128n) / 1e9;
 
 export class PoolFeed {
-  constructor({ url, WebSocketImpl = globalThis.WebSocket, onUpdate = () => {}, deadMs = 15_000 } = {}) {
+  constructor({ url, WebSocketImpl = globalThis.WebSocket, onUpdate = () => {}, deadMs = 15_000, name = 'Papier' } = {}) {
     this.url = url;
     this.WebSocket = WebSocketImpl;
     this.onUpdate = onUpdate; // (adresse, état, échange ?) à chaque changement du pool
@@ -21,6 +21,9 @@ export class PoolFeed {
     this.reqId = 0;
     this.lastSlotAt = 0;
     this.slot = 0;
+    this.isOwn = null; // (adresse, ancien prix, nouvel état) -> vrai si l'échange est le nôtre
+    this.name = name; // préfixe des messages de log
+    this.slotTimes = new Map(); // slot -> heure d'arrivée chez nous (mesure du délai des vrais ordres)
   }
 
   watch(address) {
@@ -90,7 +93,7 @@ export class PoolFeed {
     try { ws.close(); } catch { /* déjà fermée */ }
     this.attempt = (this.attempt ?? 0) + 1;
     const delay = Math.min(30_000, 500 * 2 ** (this.attempt - 1));
-    if (this.attempt === 1 || this.attempt % 5 === 0) log.warn(`Papier : écoute des pools coupée, reconnexion dans ${delay / 1000} s`);
+    if (this.attempt === 1 || this.attempt % 5 === 0) log.warn(`${this.name} : écoute des pools coupée, reconnexion dans ${delay / 1000} s`);
     this.reconnectTimer = setTimeout(() => this.#connect(), delay);
   }
 
@@ -101,12 +104,12 @@ export class PoolFeed {
     if (msg.id != null) {
       const address = this.pending.get(msg.id);
       this.pending.delete(msg.id);
-      if (address && msg.error) log.warn(`Papier : écoute du pool ${address} refusée (${msg.error.message})`);
+      if (address && msg.error) log.warn(`${this.name} : écoute du pool ${address} refusée (${msg.error.message})`);
       else if (address && this.pools.has(address)) this.subs.set(msg.result, address);
       else if (address && msg.result != null) this.#send('accountUnsubscribe', [msg.result]); // plus utile entre-temps
       return;
     }
-    if (msg.method === 'slotNotification') { this.lastSlotAt = now; this.attempt = 0; this.slot = msg.params.result.slot; return; }
+    if (msg.method === 'slotNotification') { this.lastSlotAt = now; this.attempt = 0; this.slot = msg.params.result.slot; this.slotTimes.set(this.slot, now); if (this.slotTimes.size > 1000) this.slotTimes.delete(this.slotTimes.keys().next().value); return; }
     if (msg.method !== 'accountNotification') return;
     const address = this.subs.get(msg.params.subscription);
     const s = this.pools.get(address);
@@ -114,7 +117,7 @@ export class PoolFeed {
     if (!s || !value) return;
     const d = decodeDamm(Buffer.from(value.data[0], 'base64'));
     // Un échange change le prix ; un ajout de liquidité ou une collecte de frais, non.
-    const swap = d.liquidity > 0n && (s.sqrt != null && d.sqrt !== s.sqrt);
+    const swap = d.liquidity > 0n && (s.sqrt != null && d.sqrt !== s.sqrt) && !this.isOwn?.(address, s.sqrt, d);
     const slot = msg.params.result.context?.slot ?? this.slot;
     Object.assign(s, { sqrt: d.sqrt, liquidity: d.liquidity, sol: dammSol(d), slot, at: now, live: true });
     if (swap) { s.lastSwapAt = now; s.lastSwapSlot = slot; }

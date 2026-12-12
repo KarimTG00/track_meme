@@ -1,4 +1,5 @@
 // Interface web du paper trading : API JSON + page React (web/dist, construite par `npm run build`).
+// Seule action possible : vendre une position (POST /api/sell), papier ou réelle.
 // Protégée par mot de passe (WEB_PASSWORD, authentification HTTP Basic). Sans WEB_PASSWORD, le serveur ne démarre pas.
 // Railway fournit PORT ; il faut générer un domaine public dans Railway (Settings → Networking) pour y accéder.
 import { createServer } from 'node:http';
@@ -27,9 +28,17 @@ const view = (t, withSeries = false) => {
   return o;
 };
 
+// Position réelle, mêmes champs que le papier.
+const viewReal = (t) => ({
+  id: t._id, kind: 'real', mint: t._id, factory: String(t.config ?? '').slice(0, 8).toLowerCase(), status: t.status, stakeSol: t.stakeSol, openedAt: t.openedAt ?? null, closedAt: t.closedAt ?? null,
+  lastPct: t.lastPct ?? null, peakPct: t.peakPct ?? null, pnlPct: t.pnlPct ?? null, pnlSol: t.pnlSol ?? null, rug: !!t.rug, sellMs: t.sellMs ?? null, exitReason: t.exitReason ?? null, holdMin: t.holdMin ?? null,
+  sells: t.sells ?? [], realizedSol: (t.sells ?? []).reduce((a, x) => a + (x.sol ?? 0), 0), leftPct: Number(t.tokens) ? Math.round((Number(t.tokensLeft ?? t.tokens) / Number(t.tokens)) * 100) : 100, spark: (t.spark ?? []).slice(-150),
+});
+
 export class WebServer {
-  constructor({ paper, password = process.env.WEB_PASSWORD, port = Number(process.env.PORT) || 8080 } = {}) {
+  constructor({ paper, real = null, password = process.env.WEB_PASSWORD, port = Number(process.env.PORT) || 8080 } = {}) {
     this.paper = paper;
+    this.real = real;
     this.password = password;
     this.port = port;
   }
@@ -57,8 +66,23 @@ export class WebServer {
       res.writeHead(401, { 'www-authenticate': 'Basic realm="track_meme", charset="UTF-8"' });
       return res.end('Mot de passe requis');
     }
+    if (url.pathname === '/api/sell') return this.sell(req, res);
     if (url.pathname.startsWith('/api/')) return this.api(url, res);
     return this.static(url, res);
+  }
+
+  // Vente demandée depuis l'interface. L'en-tête x-track-meme empêche un autre site d'envoyer la demande à la place de
+  // l'utilisateur (le navigateur joint tout seul le mot de passe, mais pas cet en-tête sans l'accord du serveur).
+  async sell(req, res) {
+    if (req.method !== 'POST' || req.headers['x-track-meme'] !== '1') return json(res, 405, { error: 'demande refusée' });
+    let raw = '';
+    for await (const c of req) { raw += c; if (raw.length > 1000) return json(res, 413, { error: 'demande trop longue' }); }
+    let body;
+    try { body = JSON.parse(raw); } catch { return json(res, 400, { error: 'demande illisible' }); }
+    const target = body?.kind === 'real' ? this.real : body?.kind === 'paper' ? this.paper : null;
+    if (!target || typeof body.id !== 'string') return json(res, 400, { error: 'position inconnue' });
+    const r = await target.sellNow(body.id);
+    return json(res, r.error ? 409 : 200, r);
   }
 
   async api(url, res) {
@@ -70,8 +94,9 @@ export class WebServer {
       // Positions en cours (mémoire, temps réel) + réglages.
       const C = p.C;
       return json(res, 200, {
-        now: Date.now(), config: { stakeSol: C.stakeSol, maxHoldMin: C.maxHoldMin, tickSec: C.tickSec, variants: C.variants.map(({ id, label, entry, takeProfitPct, stopLossPct, ladder, noGradMin, trailFrom, trail, silenceMs, execSec, entryDelaySec }) => ({ id, label, entry, takeProfitPct, stopLossPct, ladder, noGradMin, trailFrom, trail, silenceMs, execSec, entryDelaySec })) },
+        now: Date.now(), config: { stakeSol: C.stakeSol, maxHoldMin: C.maxHoldMin, tickSec: C.tickSec, variants: C.variants.map(({ id, label, entry, takeProfitPct, stopLossPct, ladder, noGradMin, trailFrom, trail, silenceMs, execSec, entryDelaySec, ladderEvery, capital }) => ({ ladderEvery, capital, id, label, entry, takeProfitPct, stopLossPct, ladder, noGradMin, trailFrom, trail, silenceMs, execSec, entryDelaySec })) },
         open: [...p.open.values()].map((t) => view(t)),
+        real: this.real ? { ready: !!this.real.wallet, on: this.real.on, money: this.real.money, open: [...this.real.open.values()].map(viewReal), recent: this.real.recent.map(viewReal) } : null,
       });
     }
     if (url.pathname === '/api/history') {
