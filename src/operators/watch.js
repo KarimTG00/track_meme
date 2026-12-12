@@ -519,8 +519,8 @@ export class OperatorWatch {
     await this.launches.updateOne({ _id: c._id }, { $set: set });
     Object.assign(c, set);
     this.stats.cuts++;
-    if (!c.followed) return c;
     await this.paper?.onCut(c);
+    if (!c.followed) return c;
     if (this.telegram) {
       const stats = await this.history(7, Date.now(), true, c.config);
       await this.telegram.sendMessage(formatCut(c, stats), { replyTo: c.messageId }).catch((e) => log.warn(`Usines à tokens : message de coupure non envoyé (${e.message})`));
@@ -662,10 +662,10 @@ export class OperatorWatch {
     if (c.migrationPrice) c.lastPrice = c.migrationPrice;
     log.notice(`Usines à tokens : graduation de ${c._id} après ${((new Date(c.migratedAt) - new Date(c.createdAt)) / 60000).toFixed(1)} min`);
     await this.launches.updateOne({ _id: c._id }, { $set: { graduated: true, migrationPrice: c.migrationPrice ?? null, poolSol: c.poolSol, maxPoolSol: c.maxPoolSol } });
-    if (!c.followed) return;
-    this.live?.onGraduation(c).catch((e) => log.warn(`Réel : signal de graduation en échec (${e.message})`));
+    // Réel : usines suivies seulement. Papier : aussi les usines non suivies citées dans une variante (sans message Telegram).
+    if (c.followed) this.live?.onGraduation(c).catch((e) => log.warn(`Réel : signal de graduation en échec (${e.message})`));
     await this.paper?.onSignal('graduation', c).catch((e) => log.warn(`Papier : signal de graduation en échec (${e.message})`));
-    if (!this.telegram) return;
+    if (!c.followed || !this.telegram) return;
     const stats = await this.history(7, now, true, c.config);
     await this.telegram.sendMessage(formatGraduation(c, stats, now), { replyTo: c.messageId }).catch((e) => log.warn(`Usines à tokens : graduation non envoyée (${e.message})`));
   }
@@ -774,7 +774,7 @@ const ago = (d, now) => { const m = Math.round((now - new Date(d)) / 60000); ret
 // /suivies : toutes les usines dont les nouveaux tokens sont alertés (et pris en paper trading).
 export function formatFollowed(r, paper = null, now = Date.now()) {
   if (!r.factories.length && !r.idleClaimers.length) return ['✅ <b>Usines suivies</b> : aucune. /usines pour en choisir une.'];
-  const blocks = [`✅ <b>Usines suivies</b> : ${r.factories.length} usine(s)${r.executors ? ` · ${r.executors} exécutant(s) suivi(s)` : ''}\nLeurs nouveaux tokens sont alertés et pris en paper trading.`];
+  const blocks = [`✅ <b>Usines suivies</b> : ${r.factories.length} usine(s)${r.executors ? ` · ${r.executors} exécutant(s) suivi(s)` : ''}\nLeurs nouveaux tokens sont alertés.`];
   for (const f of r.factories) {
     const pp = paper ? [...paper.byFactory.entries()].filter(([k]) => k.endsWith(`|${f.code}`)).map(([k, x]) => `${esc(paper.label(k.split('|')[0]))} ${x.n} trade(s) ${x.pnl >= 0 ? '+' : ''}${x.pnl.toFixed(3)} SOL`) : [];
     blocks.push([

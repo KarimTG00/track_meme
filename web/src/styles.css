@@ -75,6 +75,7 @@ a { color: var(--series-1); }
 .sell-btn:focus-visible, .position:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
 .sell-btn.armed { background: #b92c2e; border-color: #b92c2e; color: #fff; }
 .sell-btn:disabled { opacity: 0.6; cursor: default; }
+.more { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 14px; }
 .spark { width: 100%; }
 
 .chart { position: relative; width: 100%; }

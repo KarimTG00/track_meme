@@ -15,6 +15,8 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 const same = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
 
+const code = (t) => String(t.config ?? '').slice(0, 8).toLowerCase(); // code court de l'usine
+
 // Champs envoyés pour une position (la courbe seulement sur demande, elle peut être longue).
 const view = (t, withSeries = false) => {
   const o = {
@@ -90,18 +92,29 @@ export class WebServer {
     if (!p) return json(res, 503, { error: 'paper trading désactivé' });
     const days = Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 7));
     const since = new Date(Date.now() - days * 86400_000);
+    const active = p.C.variants.map((v) => v.id);
     if (url.pathname === '/api/state') {
       // Positions en cours (mémoire, temps réel) + réglages.
       const C = p.C;
       return json(res, 200, {
-        now: Date.now(), config: { stakeSol: C.stakeSol, maxHoldMin: C.maxHoldMin, tickSec: C.tickSec, variants: C.variants.map(({ id, label, entry, takeProfitPct, stopLossPct, ladder, noGradMin, trailFrom, trail, silenceMs, execSec, entryDelaySec, ladderEvery, capital }) => ({ ladderEvery, capital, id, label, entry, takeProfitPct, stopLossPct, ladder, noGradMin, trailFrom, trail, silenceMs, execSec, entryDelaySec })) },
-        open: [...p.open.values()].map((t) => view(t)),
+        now: Date.now(), config: { stakeSol: C.stakeSol, maxHoldMin: C.maxHoldMin, tickSec: C.tickSec, variants: C.variants.map(({ factories, id, label, entry, takeProfitPct, stopLossPct, ladder, noGradMin, trailFrom, trail, silenceMs, execSec, entryDelaySec, ladderEvery, capital }) => ({ factories, ladderEvery, capital, id, label, entry, takeProfitPct, stopLossPct, ladder, noGradMin, trailFrom, trail, silenceMs, execSec, entryDelaySec })) },
+        open: [...p.open.values()].map((t) => ({ ...view(t), label: p.variantLabel(t.variant ?? t.strategy) })), // label : position d'une variante archivée pas encore finie
         real: this.real ? { ready: !!this.real.wallet, on: this.real.on, money: this.real.money, open: [...this.real.open.values()].map(viewReal), recent: this.real.recent.map(viewReal) } : null,
       });
     }
     if (url.pathname === '/api/history') {
-      const docs = await p.trades.find({ status: 'closed', closedAt: { $gte: since } }, { projection: { series: 0 } }).sort({ closedAt: -1 }).limit(2000).toArray();
-      return json(res, 200, { days, trades: docs.map((t) => view(t)) });
+      // Tous les trades de la période, champs utiles aux totaux et au graphique seulement (variantes actives).
+      const docs = await p.trades.find({ status: 'closed', variant: { $in: active }, closedAt: { $gte: since } }, { projection: { variant: 1, config: 1, openedAt: 1, closedAt: 1, pnlSol: 1, stakeSol: 1, rug: 1 } }).sort({ closedAt: -1 }).limit(5000).toArray();
+      return json(res, 200, { days, trades: docs.map((t) => ({ id: t._id, variant: t.variant, factory: code(t), openedAt: t.openedAt ?? null, closedAt: t.closedAt, pnlSol: t.pnlSol, stakeSol: t.stakeSol, rug: !!t.rug })) });
+    }
+    if (url.pathname === '/api/trades') {
+      // Lignes de l'historique, des plus récentes aux plus anciennes, par pages (limit = nombre de lignes affichées).
+      const q = url.searchParams;
+      const limit = Math.min(5000, Math.max(1, Math.floor(Number(q.get('limit'))) || 20));
+      const filter = { status: 'closed', variant: { $in: active.includes(q.get('variant')) ? [q.get('variant')] : active }, closedAt: { $gte: since } };
+      if (/^[a-z0-9]{8}$/.test(q.get('factory') ?? '')) filter.config = new RegExp(`^${q.get('factory')}`, 'i');
+      const docs = await p.trades.find(filter, { projection: { series: 0 } }).sort({ closedAt: -1 }).limit(limit + 1).toArray();
+      return json(res, 200, { more: docs.length > limit, trades: docs.slice(0, limit).map((t) => view(t)) });
     }
     const m = url.pathname.match(/^\/api\/trade\/(.+)$/);
     if (m) {

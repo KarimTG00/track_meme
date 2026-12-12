@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LineChart, Spark } from './charts.jsx';
 
 // Variantes (config du bot) : couleur selon leur ordre dans la config, fixe quel que soit le filtre.
 let VARS = new Map();
 const setVariants = (list = []) => { VARS = new Map(list.map((v, i) => [v.id, { ...v, color: v.capital ? 'var(--text)' : `var(--series-${Math.min(i + 1, 8)})` }])); }; // capital réinvesti : encre, pas une 9e couleur
+const PAGE = 20; // lignes d'historique affichées, et ajoutées par « Voir plus »
 const vlabel = (id) => VARS.get(id)?.label ?? id;
 const vcolor = (id) => VARS.get(id)?.color ?? 'var(--text-2)';
 const rulesOf = (t) => t.rules ?? VARS.get(t.variant) ?? {};
@@ -145,12 +146,12 @@ function OpenPositions({ open, now, onSelect, onDone }) {
   return (
     <section className="card">
       <h2>Positions en cours <span className="live" aria-label="mise à jour en direct">● direct</span></h2>
-      {!open.length && <p className="muted">Aucune position ouverte. Une position s'ouvre à chaque nouveau token d'une usine suivie (/suivre_code sur Telegram).</p>}
+      {!open.length && <p className="muted">Aucune position ouverte. Une position s'ouvre après la graduation d'un token des usines {[...new Set([...VARS.values()].flatMap((v) => v.factories ?? []))].join(', ')}.</p>}
       <div className="open-grid">
         {open.map((t) => (
           <div key={t.id} className="position clickable" role="button" tabIndex={0} onClick={() => onSelect(t.id)} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && onSelect(t.id)}>
             <div className="pos-head">
-              <span className="strategy"><i className="dot" style={{ background: vcolor(t.variant) }} />{vlabel(t.variant)}</span>
+              <span className="strategy"><i className="dot" style={{ background: vcolor(t.variant) }} />{t.label ?? vlabel(t.variant)}</span>
               <code>{short(t.mint)}</code>
               <span className="muted">{t.factory}</span>
             </div>
@@ -167,7 +168,7 @@ function OpenPositions({ open, now, onSelect, onDone }) {
   );
 }
 
-function History({ trades, onSelect, filters, setFilters, factories, variants }) {
+function History({ trades, rows, more, loading, onMore, onSelect, filters, setFilters, factories, variants }) {
   const set = (k) => (e) => setFilters({ ...filters, [k]: e.target.value });
   const shown = trades.filter((t) => (filters.variant === 'all' || t.variant === filters.variant) && (filters.factory === 'all' || t.factory === filters.factory));
   const x = stats(shown);
@@ -192,7 +193,7 @@ function History({ trades, onSelect, filters, setFilters, factories, variants })
         <table>
           <thead><tr><th>Vente</th><th>Token</th><th>Usine</th><th>Variante</th><th className="num">Résultat</th><th className="num">SOL</th><th className="num">Token au plus haut</th><th className="num">Durée</th><th>Raison</th></tr></thead>
           <tbody>
-            {shown.map((t) => (
+            {rows.map((t) => (
               <tr key={t.id} onClick={() => onSelect(t.id)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && onSelect(t.id)}>
                 <td>{dateTime(t.closedAt)}</td>
                 <td><code>{short(t.mint)}</code></td>
@@ -205,10 +206,14 @@ function History({ trades, onSelect, filters, setFilters, factories, variants })
                 <td className="reason">{t.exitReason}</td>
               </tr>
             ))}
-            {!shown.length && <tr><td colSpan="9" className="muted">Aucun trade terminé sur cette période.</td></tr>}
+            {!rows.length && !loading && <tr><td colSpan="9" className="muted">Aucun trade terminé sur cette période.</td></tr>}
           </tbody>
         </table>
       </div>
+      {rows.length > 0 && <div className="more">
+        <span className="muted small" aria-live="polite">{rows.length} trade{rows.length > 1 ? 's' : ''} affiché{rows.length > 1 ? 's' : ''} sur {Math.max(x.n, rows.length)}</span>
+        {more && <button type="button" className="sell-btn" onClick={onMore} disabled={loading}>{loading ? 'Chargement…' : `Voir ${PAGE} trades de plus`}</button>}
+      </div>}
     </section>
   );
 }
@@ -265,16 +270,27 @@ export default function App() {
   const [error, setError] = useState(null);
   const [now, setNow] = useState(Date.now());
   const [selected, setSelected] = useState(null);
-  const [filters, setFilters] = useState({ days: '7', variant: 'all', factory: 'all' });
+  const [filters, setFiltersRaw] = useState({ days: '7', variant: 'all', factory: 'all' });
+  const [limit, setLimit] = useState(PAGE);
+  const [page, setPage] = useState({ trades: [], more: false });
+  const [loading, setLoading] = useState(true);
+  const setFilters = (f) => { setFiltersRaw(f); setLimit(PAGE); }; // nouveau filtre : on repart des 20 derniers
+  const last = useRef(0);
 
   const loadState = useCallback(() => api('/api/state').then((s) => { setVariants(s.config?.variants); setState(s); setError(null); }).catch((e) => setError(e.message)), []);
   const loadHistory = useCallback(() => api(`/api/history?days=${filters.days}`).then((h) => setHistory(h.trades)).catch((e) => setError(e.message)), [filters.days]);
+  // Lignes affichées ; une réponse en retard (ancien filtre) est ignorée.
+  const loadPage = useCallback(() => {
+    const n = ++last.current;
+    return api(`/api/trades?${new URLSearchParams({ ...filters, limit })}`).then((p) => { if (n === last.current) setPage(p); }).catch((e) => setError(e.message)).finally(() => { if (n === last.current) setLoading(false); });
+  }, [filters, limit]);
+  useEffect(() => { setLoading(true); loadPage(); const t = setInterval(loadPage, 15000); return () => clearInterval(t); }, [loadPage]);
   useEffect(() => { loadState(); const t = setInterval(loadState, 2000); return () => clearInterval(t); }, [loadState]);
   useEffect(() => { loadHistory(); const t = setInterval(loadHistory, 15000); return () => clearInterval(t); }, [loadHistory]);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
   // Une position qui disparaît des positions en cours vient d'être vendue : recharger l'historique.
   const openIds = (state?.open ?? []).map((t) => t.id).join();
-  useEffect(() => { loadHistory(); }, [openIds, loadHistory]);
+  useEffect(() => { loadHistory(); loadPage(); }, [openIds]); // eslint-disable-line
 
   const factories = useMemo(() => [...new Set(history.map((t) => t.factory))].sort(), [history]);
   const open = state?.open ?? [];
@@ -290,7 +306,7 @@ export default function App() {
       {state && <Real real={state.real} now={now} onDone={loadState} />}
       {state && <OpenPositions open={open} now={now} onSelect={setSelected} onDone={loadState} />}
       <Cumulative trades={history} variants={state?.config?.variants ?? []} />
-      <History trades={history} onSelect={setSelected} filters={filters} setFilters={setFilters} factories={factories} variants={state?.config?.variants ?? []} />
+      <History trades={history} rows={page.trades} more={page.more} loading={loading} onMore={() => setLimit((n) => n + PAGE)} onSelect={setSelected} filters={filters} setFilters={setFilters} factories={factories} variants={state?.config?.variants ?? []} />
       {selected && <Detail id={selected} live={isOpen} onDone={loadState} onClose={() => setSelected(null)} />}
     </div>
   );

@@ -216,9 +216,9 @@ Positions **simulées** (aucun argent) sur les usines suivies avec `/suivre_code
 - **création** : achat dès l'alerte 🏭, sur la courbe ;
 - **graduation** : achat dès l'alerte 🎓, sur le pool final.
 
-**Variantes testées en parallèle** sur chaque token (`paper.variants` dans `config/trading.json`, 0,1 SOL chacune), **sans stop ni objectif fixe** : les gains sont encaissés au fur et à mesure (paliers : une part de la position vendue à chaque niveau de hausse) et le reste suit la hausse (vendu si le token recule de N points depuis son plus haut). Variantes : création et graduation avec 25 % vendus à +5/+10/+15/+20 % ; création avec la moitié à +10 % (avec ou sans sortie si pas de graduation en 2 min) ; création avec suiveur seul (recul de 3 points après +10 %). Paliers et suiveur se déclenchent sur la hausse du token pour la position entière (frais compris) ; le résultat réel compte les ventes partielles. Sécurité à 60 min. Seules les deux premières envoient des messages 📝 (achat, 💰 vente partielle, vente) ; toutes apparaissent dans `/papier`, `/suivies` et l'interface. Les positions ouvertes avant gardent leur règle +20 / −15.
+**Variantes testées** (`paper.variants` dans `config/trading.json`, 0,1 SOL chacune) : depuis le 2026-12-12, seulement les trois variantes « silence » ci-dessous. Les anciennes (entrée à la création ou à la graduation, paliers, suiveur, capital réinvesti) sont dans `paper.archived` : plus de nouveaux trades, cachées dans l'interface et `/papier`, historique conservé dans `paper_trades`.
 
-**Variantes « silence »** (`silence-1s`, `silence-2s`, `silence-3s`, usine `2rzaqpgs` seulement) : la flotte de portefeuilles de cette usine cesse d'échanger quelques secondes avant le retrait de la liquidité. Le pool final est écouté en direct (`src/operators/poolfeed.js`, WebSocket Helius), avec un achat 30 s après la graduation et une vente après 1,7 s sans échange. Les trois variantes ne diffèrent que par la durée simulée de l'achat et de la vente (1, 2 ou 3 s), car tout dépend de la vitesse. `/papier` affiche le nombre de signaux suivis du retrait, les faux signaux et l'avance médiane pour vendre ; `silence-2s` envoie les messages 📝. Réglages : `silenceMs`, `execSec`, `entryDelaySec`, `factories`.
+**Variantes « silence »** (`silence-1s`, `silence-2s`, `silence-3s`, usines `2rzaqpgs`, `dhsgsoiw`, `4tsnwymu`, et sans message Telegram `axwlfkfb`, `57swh7tr`, `6pk2jkmj`, `hek4gglc`) : la flotte de portefeuilles de ces usines cesse d'échanger quelques secondes avant le retrait de la liquidité. Le pool final est écouté en direct (`src/operators/poolfeed.js`, WebSocket Helius), avec un achat 30 s après la graduation et une vente après 1,7 s sans échange. Les trois variantes ne diffèrent que par la durée simulée de l'achat et de la vente (1, 2 ou 3 s), car tout dépend de la vitesse. `/papier` affiche le nombre de signaux suivis du retrait, les faux signaux et l'avance médiane pour vendre ; `silence-2s` envoie les messages 📝. Réglages : `silenceMs`, `execSec`, `entryDelaySec`, `factories`.
 
 **`/suivies`** : toutes les usines suivies, même sans cycle en cours (lancements 24 h / 7 j, gradués, dernier lancement, résultat papier sur 7 j, `/oublier_code`).
 
@@ -226,15 +226,15 @@ Messages 📝 (silencieux, en réponse à l'alerte) à l'achat et à la vente ; 
 
 ### Trading réel (coupé par défaut)
 
-Même signal que les variantes papier « silence », avec de vrais ordres sur le pool Meteora, pour mesurer le délai réel d'une vente. Ces tokens ne s'échangent que sur ce pool : le bot signe avec un portefeuille Solana.
+Pour le moment sur l'usine `2rzaqpgs` uniquement (`live.factories`). Même signal que les variantes papier « silence », avec de vrais ordres sur le pool Meteora, pour mesurer le délai réel d'une vente. Ces tokens ne s'échangent que sur ce pool : le bot signe avec un portefeuille Solana.
 
 1. Créer un portefeuille **neuf et dédié**, y mettre seulement ce qu'on accepte de perdre (au moins la mise + 0,02 SOL).
 2. Dans Railway, ajouter la variable `SOLANA_PRIVATE_KEY` (clé privée exportée, base58). Jamais dans le dépôt, ni dans Telegram, ni dans un chat.
 3. Sur Telegram : `/reel` pour vérifier l'adresse et le solde, puis `/reel_on` (ou `/reel_on 0.05` pour un autre capital de départ).
 
-Règle : 5 % de la position vendus tous les +10 %, le reste dès que les échanges s'arrêtent. Un seul trade à la fois, toujours avec le même argent : la moitié d'un gain s'ajoute à la mise suivante, l'autre moitié reste de côté dans le portefeuille ; une perte diminue la mise suivante. Capital épuisé : arrêt jusqu'à `/reel_on 0.1`. La variante papier `silence-capital` suit la même règle.
+Règle : 5 % de la position vendus tous les +10 %, le reste dès que les échanges s'arrêtent. Un seul trade à la fois, toujours avec le même argent : la moitié d'un gain s'ajoute à la mise suivante, l'autre moitié reste de côté dans le portefeuille ; une perte diminue la mise suivante. Capital épuisé : arrêt jusqu'à `/reel_on 0.1`.
 
-Dans l'interface web, chaque position (papier ou réelle) a un bouton **Vendre** : un appui, puis un second pour confirmer.
+Dans l'interface web, chaque position (papier ou réelle) a un bouton **Vendre** : un appui, puis un second pour confirmer. L'historique montre les 20 derniers trades ; « Voir 20 trades de plus » charge la suite.
 
 `/reel` : résultats, délai entre le signal et la vente, comparaison avec le papier 1 s / 2 s / 3 s sur les mêmes tokens. `/reel_off` : plus aucun achat. `/reel_vendre` : vendre maintenant. Réglages : section `live` de `config/trading.json` (mise, perte maximale sur 24 h, priorité des transactions). Option `--no-live`.
 

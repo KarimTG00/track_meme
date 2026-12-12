@@ -88,7 +88,8 @@ export class PaperTrader {
     if (!this.C.enabled) return [];
     const out = [];
     for (const v of this.C.variants.filter((x) => x.entry === kind)) {
-      if (v.factories && !v.factories.includes(c.config.slice(0, 8).toLowerCase())) continue;
+      // Usine non suivie : seulement si la variante la cite.
+      if (v.factories ? !v.factories.includes(c.config.slice(0, 8).toLowerCase()) : c.followed === false) continue;
       if (v.silenceMs && (!this.feed || !c.dammPool)) continue;
       const _id = `${v.id}:${c._id}`;
       if (this.open.has(_id) || await this.trades.findOne({ _id }, { projection: { _id: 1 } })) continue;
@@ -101,7 +102,7 @@ export class PaperTrader {
         try { stakeSol = (await this.capital(v)).capital; } catch (e) { this.reserved.delete(v.id); throw e; }
       }
       const t = {
-        _id, strategy: kind, variant: v.id, rules: rulesOf(v), notify: !!v.notify, mint: c._id, config: c.config, pool: c.pool,
+        _id, strategy: kind, variant: v.id, rules: rulesOf(v), notify: !!v.notify && c.followed !== false, mint: c._id, config: c.config, pool: c.pool,
         dammPool: c.dammPool ?? null, solVault: c.solVault ?? null, decimals: c.decimals, alertMessageId: c.messageId ?? null,
         signalAt: new Date(now), status: 'pending', stakeSol,
         ...(v.silenceMs ? { buyFrom: new Date(new Date(c.migratedAt ?? now).getTime() + (v.entryDelaySec ?? 0) * 1000) } : {}),
@@ -136,11 +137,14 @@ export class PaperTrader {
   // Règles de sortie d'une position (anciennes positions sans règles : celles de leur entrée dans la config).
   #rules(t) {
     if (t.rules) return { ...LEGACY, ladder: [], ...t.rules };
-    const v = this.C.variants.find((x) => x.id === variantOf(t));
+    const v = this.#variant(variantOf(t));
     return v ? rulesOf(v) : LEGACY;
   }
 
-  variantLabel(id) { return this.C.variants.find((v) => v.id === id)?.label ?? LABEL[id] ?? id; }
+  // Variante active ou archivée (plus de nouveaux trades, historique gardé).
+  #variant(id) { return [...this.C.variants, ...(this.C.archived ?? [])].find((v) => v.id === id); }
+
+  variantLabel(id) { return this.#variant(id)?.label ?? LABEL[id] ?? id; }
 
   // Coupure vue par l'observation : relevé immédiat des positions du token (sans attendre le prochain).
   async onCut(c) {
@@ -430,9 +434,9 @@ export class PaperTrader {
     await this.telegram.sendMessage(html, { silent: true, replyTo: t.alertMessageId }).catch((e) => log.warn(`Papier : message non envoyé (${e.message})`));
   }
 
-  // Bilan pour /papier : par stratégie et par usine, positions en cours et dernières ventes.
+  // Bilan pour /papier (variantes actives seulement) : par stratégie et par usine, positions en cours et dernières ventes.
   async summary(days = 7, now = Date.now()) {
-    const docs = await this.trades.find({ status: 'closed', closedAt: { $gte: new Date(now - days * 86400_000) } }).sort({ closedAt: -1 }).toArray();
+    const docs = await this.trades.find({ status: 'closed', variant: { $in: this.C.variants.map((v) => v.id) }, closedAt: { $gte: new Date(now - days * 86400_000) } }).sort({ closedAt: -1 }).toArray();
     const group = (arr, key) => {
       const g = new Map();
       for (const d of arr) { const k = key(d); const x = g.get(k) ?? { n: 0, wins: 0, pnl: 0, rugs: 0, stake: 0 }; x.n++; x.stake += d.stakeSol; if (d.pnlSol > 0) x.wins++; if (d.rug ?? d.solOut === 0) x.rugs++; x.pnl += d.pnlSol; g.set(k, x); }
@@ -452,7 +456,8 @@ export class PaperTrader {
 
 export function formatPaper(s) {
   const line = (label, x) => `${label} : ${x.n} trade(s), ${x.wins} gagnant(s) (${Math.round((x.wins / x.n) * 100)} %), ${x.rugs} rug(s) · <b>${sol(x.pnl)}</b> (${pct((x.pnl / x.stake) * 100)} de la mise)`;
-  const blocks = [`📝 <b>Paper trading</b> sur ${s.days} j · mise ${s.config.stakeSol} SOL · ${s.config.variants.length} variantes testées sur chaque token`];
+  const factories = [...new Set(s.config.variants.flatMap((v) => v.factories ?? []))];
+  const blocks = [`📝 <b>Paper trading</b> sur ${s.days} j · mise ${s.config.stakeSol} SOL · ${s.config.variants.length} variantes testées sur chaque token${factories.length ? ` de ${factories.join(', ')}` : ''}`];
   const vars = [...s.byVariant.entries()];
   blocks.push(vars.length ? '<b>Par variante</b>\n' + vars.map(([k, x]) => line(`• ${esc(s.label(k))}`, x)).join('\n') : 'Aucun trade terminé pour l\'instant.');
   for (const c of s.capital) blocks.push(`<b>Capital réinvesti</b> (${esc(c.label)})\nEn jeu <b>${c.capital.toFixed(4)} SOL</b> · mis de côté <b>${c.aside.toFixed(4)} SOL</b> · ${c.n} trade(s) · ${c.ruins ? `capital épuisé ${c.ruins} fois, remis à la mise de départ à chaque fois · ` : ''}résultat net ${sol(c.net)}`);

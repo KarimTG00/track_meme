@@ -5,6 +5,61 @@
     "_variants": "Règles testées en parallèle sur chaque token d'une usine suivie, sans stop ni objectif fixe (choix de l'utilisateur, 2026-12-12 : un rug tombe d'un coup, le stop ne protège pas, et un token peut baisser puis remonter). entry : creation (alerte 🏭, sur la courbe) ou graduation (alerte 🎓, pool final). ladder : paliers, sell = part de la position initiale vendue quand la valeur atteint at % ; trailFrom + trail : le reste est vendu si la position recule de trail points après avoir atteint trailFrom ; noGradMin : vente si le token n'a pas gradué après ce délai ; takeProfitPct / stopLossPct en option. notify : messages 📝 sur Telegram (les autres variantes sont visibles dans /papier et l'interface).",
     "variants": [
       {
+        "id": "silence-1s",
+        "label": "silence, vente en 1 s",
+        "entry": "graduation",
+        "factories": [
+          "2rzaqpgs",
+          "dhsgsoiw",
+          "4tsnwymu",
+          "axwlfkfb",
+          "57swh7tr",
+          "6pk2jkmj",
+          "hek4gglc"
+        ],
+        "entryDelaySec": 30,
+        "silenceMs": 1700,
+        "execSec": 1
+      },
+      {
+        "id": "silence-2s",
+        "label": "silence, vente en 2 s",
+        "entry": "graduation",
+        "factories": [
+          "2rzaqpgs",
+          "dhsgsoiw",
+          "4tsnwymu",
+          "axwlfkfb",
+          "57swh7tr",
+          "6pk2jkmj",
+          "hek4gglc"
+        ],
+        "entryDelaySec": 30,
+        "silenceMs": 1700,
+        "execSec": 2,
+        "notify": true
+      },
+      {
+        "id": "silence-3s",
+        "label": "silence, vente en 3 s",
+        "entry": "graduation",
+        "factories": [
+          "2rzaqpgs",
+          "dhsgsoiw",
+          "4tsnwymu",
+          "axwlfkfb",
+          "57swh7tr",
+          "6pk2jkmj",
+          "hek4gglc"
+        ],
+        "entryDelaySec": 30,
+        "silenceMs": 1700,
+        "execSec": 3
+      }
+    ],
+    "_archived": "Anciennes variantes, arrêtées le 2026-12-12 (demande de l'utilisateur) : plus aucun nouveau trade, cachées dans l'interface et /papier. Leur historique reste dans la collection paper_trades. Définitions gardées pour l'analyse et pour finir les positions encore ouvertes.",
+    "archived": [
+      {
         "id": "creation-ladder",
         "label": "création, 25 % par palier",
         "entry": "creation",
@@ -91,46 +146,6 @@
         "trail": 3
       },
       {
-        "id": "silence-1s",
-        "label": "silence, vente en 1 s",
-        "entry": "graduation",
-        "factories": [
-          "2rzaqpgs",
-          "dhsgsoiw",
-          "4tsnwymu"
-        ],
-        "entryDelaySec": 30,
-        "silenceMs": 1700,
-        "execSec": 1
-      },
-      {
-        "id": "silence-2s",
-        "label": "silence, vente en 2 s",
-        "entry": "graduation",
-        "factories": [
-          "2rzaqpgs",
-          "dhsgsoiw",
-          "4tsnwymu"
-        ],
-        "entryDelaySec": 30,
-        "silenceMs": 1700,
-        "execSec": 2,
-        "notify": true
-      },
-      {
-        "id": "silence-3s",
-        "label": "silence, vente en 3 s",
-        "entry": "graduation",
-        "factories": [
-          "2rzaqpgs",
-          "dhsgsoiw",
-          "4tsnwymu"
-        ],
-        "entryDelaySec": 30,
-        "silenceMs": 1700,
-        "execSec": 3
-      },
-      {
         "id": "silence-capital",
         "label": "silence, 5 % tous les +10 %, capital réinvesti",
         "entry": "graduation",
@@ -158,12 +173,13 @@
     "feePct": 1,
     "txCostSol": 0.0005,
     "rugPoolSol": 0.5,
-    "_silence": "Variantes silence-1s / 2s / 3s (demande de l'utilisateur, 2026-12-12) : la flotte de portefeuilles de 2rzaqpgs cesse d'échanger environ 5 s avant le retrait de la liquidité. Achat entryDelaySec après la graduation, vente après silenceMs sans échange sur le pool (écoute directe). execSec : durée simulée de l'achat et de la vente (les trois variantes ne diffèrent que par elle). factories : usines concernées (dhsgsoiw et 4tsnwymu ajoutées le 2026-12-12 : même silence avant le retrait)."
+    "_silence": "Variantes silence-1s / 2s / 3s (demande de l'utilisateur, 2026-12-12) : la flotte de portefeuilles de 2rzaqpgs cesse d'échanger environ 5 s avant le retrait de la liquidité. Achat entryDelaySec après la graduation, vente après silenceMs sans échange sur le pool (écoute directe). execSec : durée simulée de l'achat et de la vente (les trois variantes ne diffèrent que par elle). factories : usines concernées (dhsgsoiw et 4tsnwymu ajoutées le 2026-12-12 : même silence avant le retrait ; axwlfkfb, 57swh7tr, 6pk2jkmj et hek4gglc ajoutées ensuite pour mesurer : usines non suivies, donc papier sans alerte ni message Telegram)."
   },
   "live": {
     "_comment": "Trading RÉEL, règle silence (même signal que silence-1s / 2s / 3s), pour mesurer le délai d'une vraie vente. Trois verrous : SOLANA_PRIVATE_KEY dans Railway, enabled ici, /reel_on sur Telegram (coupé au départ). Vente envoyée dès le signal, sans attente ajoutée.",
     "enabled": true,
-    "factories": ["2rzaqpgs", "dhsgsoiw", "4tsnwymu"],
+    "_factories": "Réel sur 2rzaqpgs uniquement pour le moment (demande de l'utilisateur, 2026-12-12).",
+    "factories": ["2rzaqpgs"],
     "_stakeSol": "Capital de départ, réinvesti de trade en trade (même règle que la variante papier silence-capital). /reel_on 0.05 repart d'un autre montant, entre minStakeSol et maxStakeSol. Sous minStakeSol, le réel s'arrête.",
     "stakeSol": 0.1,
     "minStakeSol": 0.01,
