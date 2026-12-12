@@ -17,7 +17,7 @@ const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'appli
 // Champs envoyés pour une position (la courbe seulement sur demande, elle peut être longue).
 const view = (t, withSeries = false) => {
   const o = {
-    id: t._id, strategy: t.strategy, mint: t.mint, factory: String(t.config ?? '').slice(0, 8).toLowerCase(), status: t.status,
+    id: t._id, strategy: t.strategy, variant: t.variant ?? t.strategy, rules: t.rules ?? null, mint: t.mint, factory: String(t.config ?? '').slice(0, 8).toLowerCase(), status: t.status,
     stakeSol: t.stakeSol, signalAt: t.signalAt, openedAt: t.openedAt ?? null, closedAt: t.closedAt ?? null,
     entryPhase: t.entryPhase ?? null, phase: t.phase ?? t.entryPhase ?? null, lastPct: t.lastPct ?? null, peakPct: t.peakPct ?? null,
     pnlPct: t.pnlPct ?? null, pnlSol: t.pnlSol ?? null, holdMin: t.holdMin ?? null, exitReason: t.exitReason ?? null,
@@ -70,7 +70,7 @@ export class WebServer {
       // Positions en cours (mémoire, temps réel) + réglages.
       const C = p.C;
       return json(res, 200, {
-        now: Date.now(), config: { stakeSol: C.stakeSol, takeProfitPct: C.takeProfitPct, stopLossPct: C.stopLossPct, maxHoldMin: C.maxHoldMin, tickSec: C.tickSec, strategies: C.strategies },
+        now: Date.now(), config: { stakeSol: C.stakeSol, maxHoldMin: C.maxHoldMin, tickSec: C.tickSec, variants: C.variants.map(({ id, label, entry, takeProfitPct, stopLossPct, noGradMin, trailFrom, trail }) => ({ id, label, entry, takeProfitPct, stopLossPct, noGradMin, trailFrom, trail })) },
         open: [...p.open.values()].map((t) => view(t)),
       });
     }

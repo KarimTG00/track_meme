@@ -10,6 +10,9 @@
   --axis: #474747;
   --series-1: #338ced;
   --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
   --good: #0aac23;
   --good-text: #53c556;
   --critical: #dc3c3d;
@@ -101,3 +104,4 @@ tbody tr:hover, tbody tr:focus { background: var(--surface-2); outline: none; }
 .close { position: absolute; top: 10px; right: 12px; background: none; border: 0; color: var(--text-2); font-size: 24px; cursor: pointer; }
 .mint { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; font-size: 13px; margin: -4px 0 14px; }
 .mint code { word-break: break-all; }
+.rules { margin: -8px 0 14px; }

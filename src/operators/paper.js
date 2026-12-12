@@ -1,6 +1,7 @@
 // Paper trading sur les usines à tokens suivies : positions simulées sur les vrais prix on-chain, sans argent.
-// Deux stratégies en parallèle : achat à la création (alerte 🏭, sur la courbe) et achat à la graduation (alerte 🎓, pool final).
-// Sorties : objectif (+takeProfitPct), stop (-stopLossPct), durée maximale, ou pool vidé par l'usine (position perdue).
+// Plusieurs variantes en parallèle sur chaque token (config/trading.json, paper.variants) : entrée à la création
+// (alerte 🏭, sur la courbe) ou à la graduation (alerte 🎓, pool final), et règles de sortie propres à chaque variante :
+// objectif, stop, pas de graduation après N min, stop suiveur ; sinon durée maximale, ou pool vidé par l'usine (perdue).
 // Exécution réaliste : l'ordre est rempli au relevé suivant le signal (délai de réaction), avec l'impact de prix
 // d'un pool à produit constant (SOL du pool), des frais par opération et des frais réseau.
 import { readFileSync } from 'node:fs';
@@ -14,6 +15,10 @@ const pct = (x) => `${x >= 0 ? '+' : ''}${x.toFixed(1)} %`;
 const sol = (x) => `${x >= 0 ? '+' : ''}${x.toFixed(4)} SOL`;
 const round = (x) => Math.round(x * 100) / 100;
 const LABEL = { creation: 'création', graduation: 'graduation' };
+// Variante d'un trade (les trades d'avant les variantes ont l'identifiant de leur entrée : creation / graduation).
+const variantOf = (t) => t.variant ?? t.strategy;
+// Règles d'une variante, gardées sur le trade (un redémarrage ou un changement de config ne change pas une position ouverte).
+const rulesOf = (v) => ({ takeProfitPct: v.takeProfitPct, stopLossPct: v.stopLossPct, noGradMin: v.noGradMin ?? null, trailFrom: v.trailFrom ?? null, trail: v.trail ?? null });
 
 // Produit constant : SOL reçu en vendant pour une valeur v (au prix affiché) dans un pool de R SOL, et l'inverse à l'achat.
 export const buyTokens = (spendSol, price, R) => (spendSol / price) * (R / (R + spendSol));
@@ -36,24 +41,39 @@ export class PaperTrader {
   async start() {
     for (const t of await this.trades.find({ status: { $in: ['pending', 'open', 'closing'] } }).toArray()) this.open.set(t._id, t);
     this.timer = setInterval(() => this.tick().catch((e) => { this.stats.errors++; log.warn(`Papier : relevé en échec (${e.message})`); }), this.C.tickSec * 1000);
-    log.info(`Papier : ${this.open.size} position(s) reprise(s), stratégies ${this.C.strategies.join(', ')}`);
+    log.info(`Papier : ${this.open.size} position(s) reprise(s), variantes ${this.C.variants.map((v) => v.id).join(', ')}`);
   }
 
   stop() { clearInterval(this.timer); }
 
   // Signal de l'observation des usines (usine suivie) : 'creation' ou 'graduation'.
+  // Une position par variante dont l'entrée correspond au signal.
   async onSignal(kind, c, now = Date.now()) {
-    if (!this.C.enabled || !this.C.strategies.includes(kind)) return null;
-    const _id = `${kind}:${c._id}`;
-    if (this.open.has(_id) || await this.trades.findOne({ _id }, { projection: { _id: 1 } })) return null;
-    const t = {
-      _id, strategy: kind, mint: c._id, config: c.config, pool: c.pool, dammPool: c.dammPool ?? null, solVault: c.solVault ?? null,
-      decimals: c.decimals, alertMessageId: c.messageId ?? null, signalAt: new Date(now), status: 'pending', stakeSol: this.C.stakeSol,
-    };
-    await this.trades.insertOne(t);
-    this.open.set(_id, t);
-    return t;
+    if (!this.C.enabled) return [];
+    const out = [];
+    for (const v of this.C.variants.filter((x) => x.entry === kind)) {
+      const _id = `${v.id}:${c._id}`;
+      if (this.open.has(_id) || await this.trades.findOne({ _id }, { projection: { _id: 1 } })) continue;
+      const t = {
+        _id, strategy: kind, variant: v.id, rules: rulesOf(v), notify: !!v.notify, mint: c._id, config: c.config, pool: c.pool,
+        dammPool: c.dammPool ?? null, solVault: c.solVault ?? null, decimals: c.decimals, alertMessageId: c.messageId ?? null,
+        signalAt: new Date(now), status: 'pending', stakeSol: this.C.stakeSol,
+      };
+      await this.trades.insertOne(t);
+      this.open.set(_id, t);
+      out.push(t);
+    }
+    return out;
   }
+
+  // Règles de sortie d'une position (anciennes positions sans règles : celles de leur entrée dans la config).
+  #rules(t) {
+    if (t.rules) return t.rules;
+    const v = this.C.variants.find((x) => x.id === variantOf(t)) ?? this.C.variants.find((x) => x.entry === t.strategy);
+    return rulesOf(v);
+  }
+
+  variantLabel(id) { return this.C.variants.find((v) => v.id === id)?.label ?? LABEL[id] ?? id; }
 
   // Coupure vue par l'observation : relevé immédiat des positions du token (sans attendre le prochain).
   async onCut(c) {
@@ -119,7 +139,8 @@ export class PaperTrader {
     await this.trades.updateOne({ _id: t._id }, { $set: { status: t.status, openedAt: t.openedAt, entryPrice: t.entryPrice, quotePrice: t.quotePrice, tokens, entryPhase: m.phase, peakPct: startPct, lastPct: startPct, series: t.series } });
     this.stats.opened++;
     log.info(`Papier : achat ${t._id} à ${m.price.toExponential(3)} (${m.phase})`);
-    await this.#send(`📝 <b>Papier · achat (${LABEL[t.strategy]})</b> <code>${esc(t.mint)}</code>\n${t.stakeSol} SOL sur ${m.phase === 'courbe' ? 'la courbe' : 'le pool final'} · pool ${m.R.toFixed(1)} SOL · objectif ${pct(this.C.takeProfitPct)}, stop ${pct(-this.C.stopLossPct)}`, t);
+    const r = this.#rules(t);
+    await this.#send(`📝 <b>Papier · achat (${esc(this.variantLabel(variantOf(t)))})</b> <code>${esc(t.mint)}</code>\n${t.stakeSol} SOL sur ${m.phase === 'courbe' ? 'la courbe' : 'le pool final'} · pool ${m.R.toFixed(1)} SOL · objectif ${pct(r.takeProfitPct)}, stop ${pct(-r.stopLossPct)}`, t);
   }
 
   // Valeur de la position si on vendait maintenant (impact de prix et frais compris), en % de la mise.
@@ -138,10 +159,14 @@ export class PaperTrader {
     if (t.series.length > 1800) t.series.splice(0, t.series.length - 1800);
     if ((t.ticks = (t.ticks ?? 0) + 1) % 5 === 0) await this.trades.updateOne({ _id: t._id }, { $set: { lastPct: p, peakPct: t.peakPct, series: t.series } });
     let reason = null;
-    if (m.dead) { t.series.push({ t: now, p: -100, ph: 'f' }); return this.#finish(t, { now, reason: 'pool vidé par l\'usine (rug)', solOut: 0 }); }
-    if (p >= this.C.takeProfitPct) reason = `objectif ${pct(this.C.takeProfitPct)} atteint`;
-    else if (p <= -this.C.stopLossPct) reason = `stop ${pct(-this.C.stopLossPct)} touché`;
-    else if (now - new Date(t.openedAt).getTime() > this.C.maxHoldMin * 60_000) reason = `durée maximale (${this.C.maxHoldMin} min)`;
+    if (m.dead) return this.#finish(t, { now, reason: 'pool vidé par l\'usine (rug)', solOut: 0 });
+    const r = this.#rules(t);
+    const age = now - new Date(t.openedAt).getTime();
+    if (p >= r.takeProfitPct) reason = `objectif ${pct(r.takeProfitPct)} atteint`;
+    else if (p <= -r.stopLossPct) reason = `stop ${pct(-r.stopLossPct)} touché`;
+    else if (r.trailFrom != null && t.peakPct >= r.trailFrom && p <= t.peakPct - r.trail) reason = `recul de ${r.trail} points après ${pct(t.peakPct)}`;
+    else if (r.noGradMin != null && m.phase === 'courbe' && age > r.noGradMin * 60_000) reason = `pas de graduation après ${r.noGradMin} min`;
+    else if (age > this.C.maxHoldMin * 60_000) reason = `durée maximale (${this.C.maxHoldMin} min)`;
     if (!reason) return;
     // L'ordre de vente part maintenant et sera rempli au relevé suivant (délai de réaction).
     Object.assign(t, { status: 'closing', exitSignalAt: new Date(now), exitReason: reason, signalPct: p });
@@ -162,14 +187,15 @@ export class PaperTrader {
     await this.trades.updateOne({ _id: t._id }, { $set: set });
     if (cancelled) return t;
     this.stats.closed++;
+    this.lastClosedAt = now;
     log.info(`Papier : vente ${t._id} ${pct(set.pnlPct)} (${reason})`);
     const icon = pnlSol > 0 ? '🟢' : '🔴';
-    await this.#send(`📝 ${icon} <b>Papier · vente (${LABEL[t.strategy]})</b> <code>${esc(t.mint)}</code>\n<b>${pct(set.pnlPct)}</b> (${sol(pnlSol)}) en ${set.holdMin.toFixed(1)} min · ${esc(reason)} · meilleur moment ${pct(set.peakPct)}`, t);
+    await this.#send(`📝 ${icon} <b>Papier · vente (${esc(this.variantLabel(variantOf(t)))})</b> <code>${esc(t.mint)}</code>\n<b>${pct(set.pnlPct)}</b> (${sol(pnlSol)}) en ${set.holdMin.toFixed(1)} min · ${esc(reason)} · meilleur moment ${pct(set.peakPct)}`, t);
     return t;
   }
 
   async #send(html, t) {
-    if (!this.telegram) return;
+    if (!this.telegram || t.notify === false) return;
     await this.telegram.sendMessage(html, { silent: true, replyTo: t.alertMessageId }).catch((e) => log.warn(`Papier : message non envoyé (${e.message})`));
   }
 
@@ -181,18 +207,21 @@ export class PaperTrader {
       for (const d of arr) { const k = key(d); const x = g.get(k) ?? { n: 0, wins: 0, pnl: 0, rugs: 0 }; x.n++; if (d.pnlSol > 0) x.wins++; if (d.solOut === 0) x.rugs++; x.pnl += d.pnlSol; g.set(k, x); }
       return g;
     };
-    return { days, byStrategy: group(docs, (d) => d.strategy), byFactory: group(docs, (d) => `${d.strategy}|${d.config.slice(0, 8).toLowerCase()}`), open: [...this.open.values()], recent: docs.slice(0, 8), config: this.C };
+    const order = this.C.variants.map((v) => v.id);
+    const byVariant = new Map([...group(docs, variantOf).entries()].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])));
+    return { days, byVariant, byFactory: group(docs, (d) => `${variantOf(d)}|${d.config.slice(0, 8).toLowerCase()}`), open: [...this.open.values()], recent: docs.filter((d) => d.notify !== false).slice(0, 8), config: this.C, label: (id) => this.variantLabel(id) };
   }
 }
 
-export function formatPaper(s, now = Date.now()) {
+export function formatPaper(s) {
   const line = (label, x) => `${label} : ${x.n} trade(s), ${x.wins} gagnant(s) (${Math.round((x.wins / x.n) * 100)} %), ${x.rugs} rug(s) · <b>${sol(x.pnl)}</b> (${pct((x.pnl / (x.n * s.config.stakeSol)) * 100)} de la mise)`;
-  const blocks = [`📝 <b>Paper trading</b> sur ${s.days} j · mise ${s.config.stakeSol} SOL · objectif ${pct(s.config.takeProfitPct)} · stop ${pct(-s.config.stopLossPct)}`];
-  const strat = [...s.byStrategy.entries()];
-  blocks.push(strat.length ? strat.map(([k, x]) => line(`<b>Entrée ${LABEL[k]}</b>`, x)).join('\n') : 'Aucun trade terminé pour l\'instant.');
-  const fac = [...s.byFactory.entries()].sort((a, b) => b[1].n - a[1].n);
-  if (fac.length) blocks.push('<b>Par usine</b>\n' + fac.map(([k, x]) => { const [st, code] = k.split('|'); return line(`• ${code} (${LABEL[st]})`, x); }).join('\n'));
-  if (s.open.length) blocks.push(`<b>En cours (${s.open.length})</b>\n` + s.open.map((t) => `• <code>${esc(t.mint)}</code> (${LABEL[t.strategy]}) ${t.status === 'pending' ? 'achat en attente' : `${pct(t.lastPct ?? 0)}, meilleur ${pct(t.peakPct ?? 0)}`}`).join('\n'));
-  if (s.recent.length) blocks.push('<b>Dernières ventes</b>\n' + s.recent.map((d) => `• <code>${esc(d.mint)}</code> (${LABEL[d.strategy]}) <b>${pct(d.pnlPct)}</b> · ${esc(d.exitReason)} · ${d.holdMin.toFixed(1)} min`).join('\n'));
+  const blocks = [`📝 <b>Paper trading</b> sur ${s.days} j · mise ${s.config.stakeSol} SOL · ${s.config.variants.length} variantes testées sur chaque token`];
+  const vars = [...s.byVariant.entries()];
+  blocks.push(vars.length ? '<b>Par variante</b>\n' + vars.map(([k, x]) => line(`• ${esc(s.label(k))}`, x)).join('\n') : 'Aucun trade terminé pour l\'instant.');
+  const fac = [...s.byFactory.entries()].sort((a, b) => a[0].split('|')[1].localeCompare(b[0].split('|')[1]) || s.config.variants.findIndex((v) => v.id === a[0].split('|')[0]) - s.config.variants.findIndex((v) => v.id === b[0].split('|')[0]));
+  if (fac.length) blocks.push('<b>Par usine</b>\n' + fac.map(([k, x]) => { const [v, code] = k.split('|'); return line(`• ${code} · ${esc(s.label(v))}`, x); }).join('\n'));
+  const shown = s.open.filter((t) => t.notify !== false);
+  if (s.open.length) blocks.push(`<b>En cours (${s.open.length} positions, détail dans l'interface)</b>\n` + shown.map((t) => `• <code>${esc(t.mint)}</code> (${esc(s.label(variantOf(t)))}) ${t.status === 'pending' ? 'achat en attente' : `${pct(t.lastPct ?? 0)}, meilleur ${pct(t.peakPct ?? 0)}`}`).join('\n'));
+  if (s.recent.length) blocks.push('<b>Dernières ventes</b>\n' + s.recent.map((d) => `• <code>${esc(d.mint)}</code> (${esc(s.label(variantOf(d)))}) <b>${pct(d.pnlPct)}</b> · ${esc(d.exitReason)} · ${d.holdMin.toFixed(1)} min`).join('\n'));
   return blocks;
 }

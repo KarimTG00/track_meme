@@ -775,11 +775,11 @@ export function formatFollowed(r, paper = null, now = Date.now()) {
   if (!r.factories.length && !r.idleClaimers.length) return ['✅ <b>Usines suivies</b> : aucune. /usines pour en choisir une.'];
   const blocks = [`✅ <b>Usines suivies</b> : ${r.factories.length} usine(s)${r.executors ? ` · ${r.executors} exécutant(s) suivi(s)` : ''}\nLeurs nouveaux tokens sont alertés et pris en paper trading.`];
   for (const f of r.factories) {
-    const pp = paper ? ['creation', 'graduation'].map((s) => { const x = paper.get(`${s}|${f.code}`); return x ? `${s === 'creation' ? 'création' : 'graduation'} ${x.n} trade(s) ${x.pnl >= 0 ? '+' : ''}${x.pnl.toFixed(3)} SOL` : null; }).filter(Boolean) : [];
+    const pp = paper ? [...paper.byFactory.entries()].filter(([k]) => k.endsWith(`|${f.code}`)).map(([k, x]) => `${esc(paper.label(k.split('|')[0]))} ${x.n} trade(s) ${x.pnl >= 0 ? '+' : ''}${x.pnl.toFixed(3)} SOL`) : [];
     blocks.push([
       `${f.running ? '🟢' : '⚪'} <b>${f.code}</b>${f.thresholdSol ? ` · courbe ${f.thresholdSol} SOL` : ''}${f.by === 'bénéficiaire' ? ' · suivie par son bénéficiaire' : ''}`,
       `${f.running ? `${f.running} cycle(s) en cours · ` : ''}${f.day} lancement(s) en 24 h, ${f.week} en 7 j (${f.graduated} gradué(s))${f.lastAt ? ` · dernier ${ago(f.lastAt, now)}` : ' · aucun lancement vu en 7 j'}`,
-      pp.length ? `📝 7 j : ${pp.join(' · ')}` : null,
+      pp.length ? `📝 7 j :\n  ${pp.join('\n  ')}` : null,
       `<code>${esc(f.config)}</code>`,
       f.by === 'usine' ? `/oublier_${f.code}` : null,
     ].filter(Boolean).join('\n'));

@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { LineChart, Spark } from './charts.jsx';
 
-const LABEL = { creation: 'Entrée à la création', graduation: 'Entrée à la graduation' };
-const SHORT = { creation: 'création', graduation: 'graduation' };
-const COLOR = { creation: 'var(--series-1)', graduation: 'var(--series-2)' };
+// Variantes (config du bot) : couleur selon leur ordre dans la config, fixe quel que soit le filtre.
+let VARS = new Map();
+const setVariants = (list = []) => { VARS = new Map(list.map((v, i) => [v.id, { ...v, color: `var(--series-${Math.min(i + 1, 5)})` }])); };
+const vlabel = (id) => VARS.get(id)?.label ?? id;
+const vcolor = (id) => VARS.get(id)?.color ?? 'var(--text-2)';
+const rulesOf = (t) => t.rules ?? VARS.get(t.variant) ?? {};
+const rulesText = (r) => [r.takeProfitPct != null && `objectif ${pct(r.takeProfitPct, 0)}`, r.stopLossPct != null && `stop ${pct(-r.stopLossPct, 0)}`, r.noGradMin && `sortie sans graduation après ${r.noGradMin} min`, r.trailFrom != null && `recul de ${r.trail} pts après ${pct(r.trailFrom, 0)}`].filter(Boolean).join(' · ');
 const pct = (x, d = 1) => (x == null ? '–' : `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(d)} %`);
 const sol = (x, d = 4) => (x == null ? '–' : `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(d)} SOL`);
 const short = (m) => `${m.slice(0, 4)}…${m.slice(-4)}`;
@@ -37,32 +41,32 @@ function stats(trades) {
 }
 
 function Summary({ trades, config, open }) {
-  const strategies = config?.strategies ?? ['creation', 'graduation'];
+  const variants = config?.variants ?? [];
   const all = stats(trades);
   return (
     <section className="tiles">
       <Tile label="Résultat total" value={<span className={all.pnl >= 0 ? 'pos' : 'neg'}>{sol(all.pnl, 3)}</span>} sub={`${all.n} trades · ${pct(all.stake ? (all.pnl / all.stake) * 100 : 0)} des mises`} />
-      {strategies.map((s) => {
-        const x = stats(trades.filter((t) => t.strategy === s));
-        return <Tile key={s} label={<><i className="dot" style={{ background: COLOR[s] }} />{LABEL[s]}</>} value={<span className={x.pnl >= 0 ? 'pos' : 'neg'}>{sol(x.pnl, 3)}</span>} sub={`${x.n} trades · ${x.wins} gagnants (${x.rate.toFixed(0)} %) · ${x.rugs} rug${x.rugs > 1 ? 's' : ''}`} />;
+      {variants.map((v) => {
+        const x = stats(trades.filter((t) => t.variant === v.id));
+        return <Tile key={v.id} label={<><i className="dot" style={{ background: vcolor(v.id) }} />{v.label}</>} value={<span className={x.pnl >= 0 ? 'pos' : 'neg'}>{sol(x.pnl, 3)}</span>} sub={`${x.n} trades · ${x.wins} gagnants (${x.rate.toFixed(0)} %) · ${x.rugs} rug${x.rugs > 1 ? 's' : ''}`} />;
       })}
-      <Tile label="Positions en cours" value={open.length} sub={config ? `mise ${config.stakeSol} SOL · objectif ${pct(config.takeProfitPct, 0)} · stop ${pct(-config.stopLossPct, 0)}` : ''} />
+      <Tile label="Positions en cours" value={open.length} sub={config ? `mise ${config.stakeSol} SOL par variante` : ''} />
     </section>
   );
 }
 
-function Cumulative({ trades, strategies }) {
-  const series = strategies.map((s) => {
-    const list = trades.filter((t) => t.strategy === s).sort((a, b) => new Date(a.closedAt) - new Date(b.closedAt));
+function Cumulative({ trades, variants }) {
+  const series = variants.map((v) => {
+    const list = trades.filter((t) => t.variant === v.id).sort((a, b) => new Date(a.closedAt) - new Date(b.closedAt));
     let acc = 0;
     const points = list.length ? [{ x: new Date(list[0].openedAt ?? list[0].closedAt).getTime(), y: 0 }] : [];
     for (const t of list) { acc += t.pnlSol; points.push({ x: new Date(t.closedAt).getTime(), y: acc, t }); }
-    return { name: SHORT[s], color: COLOR[s], step: true, points };
-  });
+    return { name: v.label, color: vcolor(v.id), step: true, points };
+  }).filter((s) => s.points.length);
   return (
     <section className="card">
-      <h2>Résultat cumulé par stratégie (SOL)</h2>
-      <LineChart series={series} height={260} xFmt={(x) => dateTime(x)} yFmt={(y) => `${y >= 0 ? '+' : '−'}${Math.abs(y).toFixed(2)}`}
+      <h2>Résultat cumulé par variante (SOL)</h2>
+      <LineChart series={series} height={260} endLabels={series.length <= 4} xFmt={(x) => dateTime(x)} yFmt={(y) => `${y >= 0 ? '+' : '−'}${Math.abs(y).toFixed(2)}`}
         refs={[]} tooltip={(h) => <>
           <div className="tt-title">{dateTime(h.x)}</div>
           {h.rows.map(({ s, p }) => <div key={s.name} className="tt-row"><i style={{ background: s.color }} />{s.name}<b>{sol(p.y, 3)}</b></div>)}
@@ -72,7 +76,7 @@ function Cumulative({ trades, strategies }) {
   );
 }
 
-function OpenPositions({ open, config, now, onSelect }) {
+function OpenPositions({ open, now, onSelect }) {
   return (
     <section className="card">
       <h2>Positions en cours <span className="live" aria-label="mise à jour en direct">● direct</span></h2>
@@ -81,13 +85,13 @@ function OpenPositions({ open, config, now, onSelect }) {
         {open.map((t) => (
           <button key={t.id} className="position" onClick={() => onSelect(t.id)}>
             <div className="pos-head">
-              <span className="strategy"><i className="dot" style={{ background: COLOR[t.strategy] }} />{SHORT[t.strategy]}</span>
+              <span className="strategy"><i className="dot" style={{ background: vcolor(t.variant) }} />{vlabel(t.variant)}</span>
               <code>{short(t.mint)}</code>
               <span className="muted">{t.factory}</span>
             </div>
             {t.status === 'pending' ? <p className="muted">Achat en attente du prochain relevé…</p> : <>
               <div className="pos-main"><Result v={t.lastPct} big /><span className="muted">meilleur {pct(t.peakPct)}</span></div>
-              <Spark values={t.spark} tp={config.takeProfitPct} sl={config.stopLossPct} />
+              <Spark values={t.spark} tp={rulesOf(t).takeProfitPct ?? 20} sl={rulesOf(t).stopLossPct ?? 15} />
               <div className="pos-foot"><span>{t.status === 'closing' ? 'vente en cours…' : t.phase ?? ''}</span><span>{mins(now - new Date(t.openedAt).getTime())}</span></div>
             </>}
           </button>
@@ -97,9 +101,9 @@ function OpenPositions({ open, config, now, onSelect }) {
   );
 }
 
-function History({ trades, onSelect, filters, setFilters, factories }) {
+function History({ trades, onSelect, filters, setFilters, factories, variants }) {
   const set = (k) => (e) => setFilters({ ...filters, [k]: e.target.value });
-  const shown = trades.filter((t) => (filters.strategy === 'all' || t.strategy === filters.strategy) && (filters.factory === 'all' || t.factory === filters.factory));
+  const shown = trades.filter((t) => (filters.variant === 'all' || t.variant === filters.variant) && (filters.factory === 'all' || t.factory === filters.factory));
   const x = stats(shown);
   return (
     <section className="card">
@@ -109,8 +113,8 @@ function History({ trades, onSelect, filters, setFilters, factories }) {
           <select value={filters.days} onChange={set('days')} aria-label="Période">
             <option value="1">24 h</option><option value="7">7 jours</option><option value="30">30 jours</option><option value="90">90 jours</option>
           </select>
-          <select value={filters.strategy} onChange={set('strategy')} aria-label="Stratégie">
-            <option value="all">Toutes les entrées</option><option value="creation">Création</option><option value="graduation">Graduation</option>
+          <select value={filters.variant} onChange={set('variant')} aria-label="Variante">
+            <option value="all">Toutes les variantes</option>{variants.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
           </select>
           <select value={filters.factory} onChange={set('factory')} aria-label="Usine">
             <option value="all">Toutes les usines</option>{factories.map((f) => <option key={f} value={f}>{f}</option>)}
@@ -120,14 +124,14 @@ function History({ trades, onSelect, filters, setFilters, factories }) {
       <p className="muted small">{x.n} trades · {x.wins} gagnants ({x.rate.toFixed(0)} %) · {x.rugs} rugs · <b className={x.pnl >= 0 ? 'pos' : 'neg'}>{sol(x.pnl, 3)}</b></p>
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Vente</th><th>Token</th><th>Usine</th><th>Entrée</th><th className="num">Résultat</th><th className="num">SOL</th><th className="num">Meilleur</th><th className="num">Durée</th><th>Raison</th></tr></thead>
+          <thead><tr><th>Vente</th><th>Token</th><th>Usine</th><th>Variante</th><th className="num">Résultat</th><th className="num">SOL</th><th className="num">Meilleur</th><th className="num">Durée</th><th>Raison</th></tr></thead>
           <tbody>
             {shown.map((t) => (
               <tr key={t.id} onClick={() => onSelect(t.id)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && onSelect(t.id)}>
                 <td>{dateTime(t.closedAt)}</td>
                 <td><code>{short(t.mint)}</code></td>
                 <td>{t.factory}</td>
-                <td><i className="dot" style={{ background: COLOR[t.strategy] }} />{SHORT[t.strategy]}</td>
+                <td><i className="dot" style={{ background: vcolor(t.variant) }} />{vlabel(t.variant)}</td>
                 <td className="num"><Result v={t.pnlPct} /></td>
                 <td className="num">{sol(t.pnlSol)}</td>
                 <td className="num">{pct(t.peakPct)}</td>
@@ -143,7 +147,7 @@ function History({ trades, onSelect, filters, setFilters, factories }) {
   );
 }
 
-function Detail({ id, config, onClose, live }) {
+function Detail({ id, onClose, live }) {
   const [t, setT] = useState(null);
   useEffect(() => {
     let stop = false;
@@ -164,7 +168,8 @@ function Detail({ id, config, onClose, live }) {
       <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Détail du trade">
         <button className="close" onClick={onClose} aria-label="Fermer">×</button>
         {!t ? <p className="muted">Chargement…</p> : <>
-          <h2><i className="dot" style={{ background: COLOR[t.strategy] }} />{LABEL[t.strategy]} · usine {t.factory}</h2>
+          <h2><i className="dot" style={{ background: vcolor(t.variant) }} />{vlabel(t.variant)} · usine {t.factory}</h2>
+          <p className="muted small rules">Entrée à la {t.strategy === 'creation' ? 'création (sur la courbe)' : 'graduation (pool final)'} · {rulesText(rulesOf(t))}</p>
           <p className="mint"><code>{t.mint}</code> <a href={`https://dexscreener.com/solana/${t.mint}`} target="_blank" rel="noreferrer">DexScreener ↗</a> <a href={`https://solscan.io/token/${t.mint}`} target="_blank" rel="noreferrer">Solscan ↗</a></p>
           <div className="tiles small">
             <Tile label={t.status === 'closed' ? 'Résultat' : 'Valeur actuelle'} value={<Result v={t.status === 'closed' ? t.pnlPct : t.lastPct} big />} sub={t.status === 'closed' ? sol(t.pnlSol) : t.status} />
@@ -173,9 +178,9 @@ function Detail({ id, config, onClose, live }) {
             <Tile label={t.status === 'closed' ? 'Durée' : 'Depuis'} value={t.status === 'closed' ? `${t.holdMin?.toFixed(1)} min` : t.openedAt ? mins(Date.now() - start) : '–'} sub={t.exitReason ?? ''} />
           </div>
           <h3>Valeur de la position, en % de la mise (frais et impact de prix compris)</h3>
-          <LineChart series={[{ name: 'position', color: COLOR[t.strategy], points: pts }]} height={280} endLabels={false}
+          <LineChart series={[{ name: 'position', color: vcolor(t.variant), points: pts }]} height={280} endLabels={false}
             xFmt={(x) => `${x.toFixed(1)} min`} yFmt={(y) => pct(y, 0)} bands={bands}
-            refs={config ? [{ y: config.takeProfitPct, label: `objectif ${pct(config.takeProfitPct, 0)}`, kind: 'good' }, { y: -config.stopLossPct, label: `stop ${pct(-config.stopLossPct, 0)}`, kind: 'critical' }] : []}
+            refs={(() => { const r = rulesOf(t); return r.takeProfitPct != null ? [{ y: r.takeProfitPct, label: `objectif ${pct(r.takeProfitPct, 0)}`, kind: 'good' }, { y: -r.stopLossPct, label: `stop ${pct(-r.stopLossPct, 0)}`, kind: 'critical' }] : []; })()}
             markers={last && t.status === 'closed' ? [{ x: last.x, y: last.y, color: last.y > 0 ? 'var(--good)' : 'var(--critical)' }] : []}
             tooltip={(h) => { const p = h.rows[0].p; return <><div className="tt-title">{p.x.toFixed(2)} min après l'achat</div><div className="tt-row">{p.ph === 'c' ? 'sur la courbe' : p.ph === 'f' ? 'pool final' : 'vente'}<b>{pct(p.y)}</b></div></>; }} />
           {bands.length > 0 && <p className="muted small"><span className="band-key" /> zone grisée : pool final (après la graduation)</p>}
@@ -191,9 +196,9 @@ export default function App() {
   const [error, setError] = useState(null);
   const [now, setNow] = useState(Date.now());
   const [selected, setSelected] = useState(null);
-  const [filters, setFilters] = useState({ days: '7', strategy: 'all', factory: 'all' });
+  const [filters, setFilters] = useState({ days: '7', variant: 'all', factory: 'all' });
 
-  const loadState = useCallback(() => api('/api/state').then((s) => { setState(s); setError(null); }).catch((e) => setError(e.message)), []);
+  const loadState = useCallback(() => api('/api/state').then((s) => { setVariants(s.config?.variants); setState(s); setError(null); }).catch((e) => setError(e.message)), []);
   const loadHistory = useCallback(() => api(`/api/history?days=${filters.days}`).then((h) => setHistory(h.trades)).catch((e) => setError(e.message)), [filters.days]);
   useEffect(() => { loadState(); const t = setInterval(loadState, 2000); return () => clearInterval(t); }, [loadState]);
   useEffect(() => { loadHistory(); const t = setInterval(loadHistory, 15000); return () => clearInterval(t); }, [loadHistory]);
@@ -213,10 +218,10 @@ export default function App() {
         <span className="muted small">Positions simulées sur les prix on-chain, sans argent{error ? <b className="neg"> · connexion perdue ({error})</b> : ''}</span>
       </header>
       <Summary trades={history} config={state?.config} open={open} />
-      {state && <OpenPositions open={open} config={state.config} now={now} onSelect={setSelected} />}
-      <Cumulative trades={history} strategies={state?.config?.strategies ?? ['creation', 'graduation']} />
-      <History trades={history} onSelect={setSelected} filters={filters} setFilters={setFilters} factories={factories} />
-      {selected && <Detail id={selected} config={state?.config} live={isOpen} onClose={() => setSelected(null)} />}
+      {state && <OpenPositions open={open} now={now} onSelect={setSelected} />}
+      <Cumulative trades={history} variants={state?.config?.variants ?? []} />
+      <History trades={history} onSelect={setSelected} filters={filters} setFilters={setFilters} factories={factories} variants={state?.config?.variants ?? []} />
+      {selected && <Detail id={selected} live={isOpen} onClose={() => setSelected(null)} />}
     </div>
   );
 }

@@ -201,7 +201,7 @@ export class TelegramCommands {
         for (const part of splitBlocks(parts)) await this.telegram.sendMessage(part, { silent: true });
       } else if (name === '/suivies') {
         this.stats.commands++;
-        const paper = this.paper ? (await this.paper.summary(7)).byFactory : null;
+        const paper = this.paper ? await this.paper.summary(7) : null;
         const parts = this.operators ? formatFollowed(await this.operators.followedList(), paper) : ['Observation des usines à tokens désactivée.'];
         for (const part of splitBlocks(parts)) await this.telegram.sendMessage(part, { silent: true });
       } else if (name === '/usines') {
