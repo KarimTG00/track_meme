@@ -35,7 +35,8 @@ export class LiveTrader {
     this.url = watch?.rpcUrl;
     // Helius Sender : chaque ordre part aussi par les connexions rapides de Helius (pourboire inclus dans la transaction).
     const key = (() => { try { return new URL(this.url).searchParams.get('api-key'); } catch { return null; } })();
-    this.senderUrl = config.sender?.enabled && key ? `${config.sender.url}?api-key=${key}${config.sender.swqosOnly ? '&swqos_only=true' : ''}` : null;
+    // Achat et vente : tous les canaux (Jito compris, pourboire de 0,001 SOL) ; paliers : connexions à fort stake seulement (pourboire minime).
+    this.senderUrl = config.sender?.enabled && key ? `${config.sender.url}?api-key=${key}` : null;
     this.senderAt = 0;
     this.senderWarned = false;
     this.fetch = fetchImpl;
@@ -189,7 +190,9 @@ export class LiveTrader {
   async #submit(t, kind, instructions, { preflight = false } = {}) {
     const { blockhash, lastValidBlockHeight } = await this.#freshBlockhash();
     const viaSender = this.senderUrl && kind !== 'close';
-    if (viaSender) instructions = [...instructions, tipInstruction(this.wallet.address, SENDER_TIP_ACCOUNTS[Math.floor(Math.random() * SENDER_TIP_ACCOUNTS.length)], this.C.sender.tipLamports)];
+    const full = this.C.sender?.fullKinds?.includes(kind);
+    const senderUrl = viaSender ? `${this.senderUrl}${full ? '' : '&swqos_only=true'}` : null;
+    if (viaSender) instructions = [...instructions, tipInstruction(this.wallet.address, SENDER_TIP_ACCOUNTS[Math.floor(Math.random() * SENDER_TIP_ACCOUNTS.length)], full ? this.C.sender.fullTipLamports : this.C.sender.tipLamports)];
     const tx = signTransaction(this.wallet, instructions, blockhash);
     const rec = { kind, signature: tx.signature, lastValidBlockHeight, at: new Date() };
     t.txs.push(rec);
@@ -199,31 +202,31 @@ export class LiveTrader {
     // Achat : simulé par le nœud d'abord (un achat refusé ne doit partir nulle part), puis Sender. Sinon les deux en même temps.
     const normal = this.#rpc('sendTransaction', [tx.base64, { encoding: 'base64', skipPreflight: !preflight, preflightCommitment: 'processed', maxRetries: 5 }]);
     if (viaSender && preflight) await normal;
-    if (viaSender) this.#toSender(tx.base64, true);
+    if (viaSender) this.#toSender(tx.base64, senderUrl, true);
     await normal;
-    this.#resend(t, rec, tx.base64, viaSender);
+    this.#resend(t, rec, tx.base64, senderUrl);
     return rec;
   }
 
   // Un envoi unique se perd parfois entre le nœud et les validateurs : la même transaction signée est renvoyée
   // jusqu'à ce qu'on connaisse son sort. Sans risque : une signature ne peut passer qu'une seule fois.
-  #toSender(base64, force = false) {
+  #toSender(base64, url, force = false) {
     if (!force && Date.now() - this.senderAt < this.C.sender.minGapMs) return; // limite Helius : 5 envois par seconde
     this.senderAt = Date.now();
-    this.#rpc('sendTransaction', [base64, { encoding: 'base64', skipPreflight: true, maxRetries: 0 }], 2000, this.senderUrl).catch((e) => {
+    this.#rpc('sendTransaction', [base64, { encoding: 'base64', skipPreflight: true, maxRetries: 0 }], 2000, url).catch((e) => {
       if (this.senderWarned) return log.info(`Réel : Sender a refusé un envoi (${e.message})`);
       this.senderWarned = true;
       log.warn(`Réel : Helius Sender a refusé un envoi (${e.message}), l'envoi normal continue`);
     });
   }
 
-  #resend(t, rec, base64, viaSender = false) {
+  #resend(t, rec, base64, senderUrl = null) {
     const until = Date.now() + this.C.resendMaxSec * 1000;
     const loop = async () => {
       while (!this.stopped && !rec.settled && !['closed', 'cancelled'].includes(t.status) && Date.now() < until) {
         await sleep(this.C.resendMs);
         if (this.stopped || rec.settled || ['closed', 'cancelled'].includes(t.status)) return;
-        if (viaSender) this.#toSender(base64);
+        if (senderUrl) this.#toSender(base64, senderUrl);
         await this.#rpc('sendTransaction', [base64, { encoding: 'base64', skipPreflight: true, maxRetries: 0 }], 2000).catch(() => {});
       }
     };
