@@ -99,6 +99,17 @@ export function sellInstructions(owner, p, { amount, minOut, priorityLamports, u
   return [...budget(units, priorityLamports), createAta(owner, sol, WSOL, TOKEN), swap(owner, p, tokens, sol, amount, minOut), closeAccount(owner, sol, TOKEN)];
 }
 
+// Comptes de pourboire de Helius Sender (doc Helius, vérifiés sur la chaîne le 2026-12-13).
+export const SENDER_TIP_ACCOUNTS = [
+  '4ACfpUFoaSD9bfPdeu6DBt89gB6ENTeHBXCAi87NhDEE', 'D2L6yPZ2FmmmTKPgzaMKdhu6EWZcTpLy1Vhx8uvZe7NZ', '9bnz4RShgq1hAnLnZbP8kbgBg1kEmcJBYQq3gQbmnSta',
+  '5VY91ws6B2hMmBFRsXkoAAdsPHBJwRfBht4DXox3xkwn', '2nyhqdwKcJZR2vcqCyrYsaPVdAnFoJjiksCXJ7hfEYgD', '2q5pghRs6arqVjRvT5gfgWfWcHWmw1ZuCzphgd5KfWGJ',
+  'wyvPkWjVZz1M8fHQnMMCDTQDbkManefNNhweYk5WkcF', '3KCKozbAaF75qEU33jtzozcJ29yJuaLJTy2jFdzUY8bT', '4vieeGHPYPG2MmyPRcYjdiDmmhN3ww7hsFNap8pVN3Ey',
+  '4TQLFNWK8AovT1gFvda5jfw2oJeRMKEmw7aH6MGBJ3or',
+];
+
+// Pourboire exigé par Helius Sender (virement de SOL vers un de ses comptes).
+export const tipInstruction = (owner, to, lamports) => ({ program: SYSTEM, keys: [w(owner, true), w(to)], data: Buffer.concat([u32le(2), u64le(lamports)]) });
+
 // Récupère la caution (~0,002 SOL) du compte de jetons une fois la position finie ; un reste sans valeur est brûlé.
 export function cleanupInstructions(owner, p, { amount = 0n, priorityLamports = 5000, units = 30_000 }) {
   const tokens = ataOf(owner, p.mint, p.program);

@@ -199,6 +199,8 @@
     "_resendMs": "Ordre envoyé mais pas encore vu sur la chaîne : la même transaction est renvoyée à ce rythme, au plus resendMaxSec (un envoi unique se perd parfois).",
     "resendMs": 300,
     "resendMaxSec": 40,
+    "_sender": "Helius Sender (ajouté le 2026-12-13) : achats et ventes envoyés aussi par les connexions rapides de Helius. Pourboire obligatoire dans chaque transaction, payé seulement si elle passe : swqosOnly = connexions des validateurs à fort stake, minimum 5 000 lamports ; sans swqosOnly, tous les canaux (Jito compris), minimum 1 000 000 lamports (0,001 SOL). minGapMs : écart entre deux renvois (limite de 5 envois par seconde).",
+    "sender": { "enabled": true, "url": "https://beta.helius-rpc.com/fast", "swqosOnly": true, "tipLamports": 10000, "minGapMs": 250 },
     "statusMs": 400,
     "tickSec": 2
   }

@@ -10,7 +10,7 @@ import { decodeDamm, priceOf } from '../operators/watch.js';
 import { PoolFeed } from '../operators/poolfeed.js';
 import { tradingConfig, buyTokens, sellSol } from '../operators/paper.js';
 import { capitalOf } from '../operators/capital.js';
-import { loadWallet, signTransaction, ataOf, buyInstructions, sellInstructions, cleanupInstructions, TOKEN, TOKEN_2022 } from './solana.js';
+import { loadWallet, signTransaction, ataOf, buyInstructions, sellInstructions, cleanupInstructions, tipInstruction, SENDER_TIP_ACCOUNTS, TOKEN, TOKEN_2022 } from './solana.js';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const pct = (x) => `${x >= 0 ? '+' : ''}${x.toFixed(1)} %`;
@@ -33,6 +33,11 @@ export class LiveTrader {
     this.allowed = new Set(); // nouvelles configs d'une usine autorisées par l'utilisateur (/reel_usine_code)
     this.C = config;
     this.url = watch?.rpcUrl;
+    // Helius Sender : chaque ordre part aussi par les connexions rapides de Helius (pourboire inclus dans la transaction).
+    const key = (() => { try { return new URL(this.url).searchParams.get('api-key'); } catch { return null; } })();
+    this.senderUrl = config.sender?.enabled && key ? `${config.sender.url}?api-key=${key}${config.sender.swqosOnly ? '&swqos_only=true' : ''}` : null;
+    this.senderAt = 0;
+    this.senderWarned = false;
     this.fetch = fetchImpl;
     this.on = false;
     this.resets = []; // remises à un capital de départ : [{ at, startSol }]
@@ -151,8 +156,8 @@ export class LiveTrader {
   }
 
   // --- Réseau ---
-  async #rpc(method, params, timeoutMs = 4000) {
-    const r = await this.fetch(this.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(timeoutMs) });
+  async #rpc(method, params, timeoutMs = 4000, url = this.url) {
+    const r = await this.fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(timeoutMs) });
     const j = await r.json().catch(() => null);
     if (!j) throw new Error(`${method} : réponse ${r.status}`);
     if (j.error) throw Object.assign(new Error(`${method} : ${j.error.message}`), { rpc: true });
@@ -183,25 +188,42 @@ export class LiveTrader {
   // Signe, enregistre la signature, puis envoie.
   async #submit(t, kind, instructions, { preflight = false } = {}) {
     const { blockhash, lastValidBlockHeight } = await this.#freshBlockhash();
+    const viaSender = this.senderUrl && kind !== 'close';
+    if (viaSender) instructions = [...instructions, tipInstruction(this.wallet.address, SENDER_TIP_ACCOUNTS[Math.floor(Math.random() * SENDER_TIP_ACCOUNTS.length)], this.C.sender.tipLamports)];
     const tx = signTransaction(this.wallet, instructions, blockhash);
     const rec = { kind, signature: tx.signature, lastValidBlockHeight, at: new Date() };
     t.txs.push(rec);
     // Vente : enregistrement en parallèle (chaque dixième compte ; le solde de jetons suffit à reprendre après un arrêt).
     const saved = this.trades.updateOne({ _id: t._id }, { $push: { txs: { ...rec } } });
     if (kind === 'sell') saved.catch((e) => log.warn(`Réel : signature non enregistrée (${e.message})`)); else await saved;
-    await this.#rpc('sendTransaction', [tx.base64, { encoding: 'base64', skipPreflight: !preflight, preflightCommitment: 'processed', maxRetries: 5 }]);
-    this.#resend(t, rec, tx.base64);
+    // Achat : simulé par le nœud d'abord (un achat refusé ne doit partir nulle part), puis Sender. Sinon les deux en même temps.
+    const normal = this.#rpc('sendTransaction', [tx.base64, { encoding: 'base64', skipPreflight: !preflight, preflightCommitment: 'processed', maxRetries: 5 }]);
+    if (viaSender && preflight) await normal;
+    if (viaSender) this.#toSender(tx.base64, true);
+    await normal;
+    this.#resend(t, rec, tx.base64, viaSender);
     return rec;
   }
 
   // Un envoi unique se perd parfois entre le nœud et les validateurs : la même transaction signée est renvoyée
   // jusqu'à ce qu'on connaisse son sort. Sans risque : une signature ne peut passer qu'une seule fois.
-  #resend(t, rec, base64) {
+  #toSender(base64, force = false) {
+    if (!force && Date.now() - this.senderAt < this.C.sender.minGapMs) return; // limite Helius : 5 envois par seconde
+    this.senderAt = Date.now();
+    this.#rpc('sendTransaction', [base64, { encoding: 'base64', skipPreflight: true, maxRetries: 0 }], 2000, this.senderUrl).catch((e) => {
+      if (this.senderWarned) return log.info(`Réel : Sender a refusé un envoi (${e.message})`);
+      this.senderWarned = true;
+      log.warn(`Réel : Helius Sender a refusé un envoi (${e.message}), l'envoi normal continue`);
+    });
+  }
+
+  #resend(t, rec, base64, viaSender = false) {
     const until = Date.now() + this.C.resendMaxSec * 1000;
     const loop = async () => {
       while (!this.stopped && !rec.settled && !['closed', 'cancelled'].includes(t.status) && Date.now() < until) {
         await sleep(this.C.resendMs);
         if (this.stopped || rec.settled || ['closed', 'cancelled'].includes(t.status)) return;
+        if (viaSender) this.#toSender(base64);
         await this.#rpc('sendTransaction', [base64, { encoding: 'base64', skipPreflight: true, maxRetries: 0 }], 2000).catch(() => {});
       }
     };
