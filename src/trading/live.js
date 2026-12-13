@@ -190,7 +190,22 @@ export class LiveTrader {
     const saved = this.trades.updateOne({ _id: t._id }, { $push: { txs: { ...rec } } });
     if (kind === 'sell') saved.catch((e) => log.warn(`Réel : signature non enregistrée (${e.message})`)); else await saved;
     await this.#rpc('sendTransaction', [tx.base64, { encoding: 'base64', skipPreflight: !preflight, preflightCommitment: 'processed', maxRetries: 5 }]);
+    this.#resend(t, rec, tx.base64);
     return rec;
+  }
+
+  // Un envoi unique se perd parfois entre le nœud et les validateurs : la même transaction signée est renvoyée
+  // jusqu'à ce qu'on connaisse son sort. Sans risque : une signature ne peut passer qu'une seule fois.
+  #resend(t, rec, base64) {
+    const until = Date.now() + this.C.resendMaxSec * 1000;
+    const loop = async () => {
+      while (!this.stopped && !rec.settled && !['closed', 'cancelled'].includes(t.status) && Date.now() < until) {
+        await sleep(this.C.resendMs);
+        if (this.stopped || rec.settled || ['closed', 'cancelled'].includes(t.status)) return;
+        await this.#rpc('sendTransaction', [base64, { encoding: 'base64', skipPreflight: true, maxRetries: 0 }], 2000).catch(() => {});
+      }
+    };
+    loop().catch(() => {});
   }
 
   async #statuses(recs, history = false) {
@@ -200,6 +215,10 @@ export class LiveTrader {
 
   // Attend qu'un envoi soit confirmé, ou que son blockhash soit périmé (il ne pourra alors plus jamais passer).
   async #wait(rec) {
+    try { return await this.#waitFor(rec); } finally { rec.settled = true; }
+  }
+
+  async #waitFor(rec) {
     for (let n = 1; !this.stopped; n++) {
       const [s] = await this.#statuses([rec], n % 10 === 1).catch(() => [{}]);
       if (s.landed) return s;
@@ -510,8 +529,8 @@ export class LiveTrader {
       if (!recs.length) return false;
       const list = await this.#statuses(recs).catch(() => []);
       const ok = list.filter((x) => x.landed && !x.err);
-      if (ok.length) { for (const x of ok) x.rec.done = true; return true; }
-      for (const x of list) if (x.landed && x.err) x.rec.failed = true;
+      if (ok.length) { for (const x of ok) x.rec.done = true; for (const x of t.txs) if (x.kind === 'sell') x.settled = true; return true; }
+      for (const x of list) if (x.landed && x.err) { x.rec.failed = true; x.rec.settled = true; }
       if (recs.every((x) => x.failed)) return false;
     }
     return false;

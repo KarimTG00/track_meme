@@ -196,6 +196,9 @@
     "maxPriorityLamports": 1500000,
     "_sellRetryMs": "Vente pas passée après ce délai : nouvel essai avec plus de priorité (une seule peut réussir, le solde de jetons fait foi).",
     "sellRetryMs": 2500,
+    "_resendMs": "Ordre envoyé mais pas encore vu sur la chaîne : la même transaction est renvoyée à ce rythme, au plus resendMaxSec (un envoi unique se perd parfois).",
+    "resendMs": 300,
+    "resendMaxSec": 40,
     "statusMs": 400,
     "tickSec": 2
   }
