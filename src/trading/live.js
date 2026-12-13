@@ -35,7 +35,7 @@ export class LiveTrader {
     this.url = watch?.rpcUrl;
     // Helius Sender : chaque ordre part aussi par les connexions rapides de Helius (pourboire inclus dans la transaction).
     const key = (() => { try { return new URL(this.url).searchParams.get('api-key'); } catch { return null; } })();
-    // Achat et vente : tous les canaux (Jito compris, pourboire de 0,001 SOL) ; paliers : connexions à fort stake seulement (pourboire minime).
+    // Achat et vente : tous les canaux de Sender, Jito compris (pourboire de 0,001 SOL).
     this.senderUrl = config.sender?.enabled && key ? `${config.sender.url}?api-key=${key}` : null;
     this.senderAt = 0;
     this.senderWarned = false;
@@ -189,10 +189,10 @@ export class LiveTrader {
   // Signe, enregistre la signature, puis envoie.
   async #submit(t, kind, instructions, { preflight = false } = {}) {
     const { blockhash, lastValidBlockHeight } = await this.#freshBlockhash();
-    const viaSender = this.senderUrl && kind !== 'close';
-    const full = this.C.sender?.fullKinds?.includes(kind);
-    const senderUrl = viaSender ? `${this.senderUrl}${full ? '' : '&swqos_only=true'}` : null;
-    if (viaSender) instructions = [...instructions, tipInstruction(this.wallet.address, SENDER_TIP_ACCOUNTS[Math.floor(Math.random() * SENDER_TIP_ACCOUNTS.length)], full ? this.C.sender.fullTipLamports : this.C.sender.tipLamports)];
+    // Sender seulement pour l'achat et la vente finale ; paliers et fermeture : nœud normal, renvoyés en boucle, sans pourboire.
+    const viaSender = !!this.senderUrl && !!this.C.sender?.kinds?.includes(kind);
+    const senderUrl = viaSender ? this.senderUrl : null;
+    if (viaSender) instructions = [...instructions, tipInstruction(this.wallet.address, SENDER_TIP_ACCOUNTS[Math.floor(Math.random() * SENDER_TIP_ACCOUNTS.length)], this.C.sender.tipLamports)];
     const tx = signTransaction(this.wallet, instructions, blockhash);
     const rec = { kind, signature: tx.signature, lastValidBlockHeight, at: new Date() };
     t.txs.push(rec);

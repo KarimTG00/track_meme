@@ -15,7 +15,7 @@
           "6pk2jkmj"
         ],
         "entryDelaySec": 30,
-        "silenceMs": 1700,
+        "silenceMs": 1300,
         "execSec": 1
       },
       {
@@ -29,7 +29,7 @@
           "6pk2jkmj"
         ],
         "entryDelaySec": 30,
-        "silenceMs": 1700,
+        "silenceMs": 1300,
         "execSec": 2,
         "notify": true
       },
@@ -44,7 +44,7 @@
           "6pk2jkmj"
         ],
         "entryDelaySec": 30,
-        "silenceMs": 1700,
+        "silenceMs": 1300,
         "execSec": 3
       }
     ],
@@ -182,7 +182,7 @@
     "maxDailyLossSol": 0.2,
     "reserveSol": 0.02,
     "entryDelaySec": 30,
-    "silenceMs": 1700,
+    "silenceMs": 1300,
     "maxHoldMin": 60,
     "_blindSellSec": "Écoute du pool coupée pendant une position : vente après ce délai (le signal de sortie serait manqué).",
     "blindSellSec": 15,
@@ -199,8 +199,8 @@
     "_resendMs": "Ordre envoyé mais pas encore vu sur la chaîne : la même transaction est renvoyée à ce rythme, au plus resendMaxSec (un envoi unique se perd parfois).",
     "resendMs": 300,
     "resendMaxSec": 40,
-    "_sender": "Helius Sender (ajouté le 2026-12-13) : ordres envoyés aussi par les connexions rapides de Helius, pourboire obligatoire dans chaque transaction, payé seulement si elle passe. fullKinds (achat, vente) : tous les canaux, Jito compris, pourboire fullTipLamports (minimum 0,001 SOL, ~1,25 % d'une mise de 0,08, choix de l'utilisateur pour sortir à temps). Autres ordres (paliers) : connexions à fort stake seulement (swqos_only), pourboire tipLamports (minimum 5 000). minGapMs : écart entre deux renvois (limite de 5 envois par seconde).",
-    "sender": { "enabled": true, "url": "https://beta.helius-rpc.com/fast", "fullKinds": ["buy", "sell"], "fullTipLamports": 1000000, "tipLamports": 10000, "minGapMs": 250 },
+    "_sender": "Helius Sender (ajouté le 2026-12-13) : achat et vente finale envoyés aussi par tous les canaux de Helius, Jito compris (choix de l'utilisateur : « je préfère payer 1,25 % et sortir à temps »). Pourboire obligatoire tipLamports (minimum 0,001 SOL), payé seulement si l'ordre passe. Paliers et fermeture du compte : nœud normal seulement, renvoyés en boucle, sans pourboire (choix de l'utilisateur). minGapMs : écart entre deux renvois (limite de 5 envois par seconde).",
+    "sender": { "enabled": true, "url": "https://beta.helius-rpc.com/fast", "kinds": ["buy", "sell"], "tipLamports": 1000000, "minGapMs": 250 },
     "statusMs": 400,
     "tickSec": 2
   }
