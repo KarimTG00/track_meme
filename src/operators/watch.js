@@ -450,7 +450,7 @@ export class OperatorWatch {
   async followedList(now = Date.now()) {
     const claimers = [...this.followedClaimers];
     const since = new Date(now - 7 * 86400_000);
-    const projection = { config: 1, feeClaimer: 1, createdAt: 1, status: 1, graduated: 1, thresholdSol: 1 };
+    const projection = { config: 1, feeClaimer: 1, createdAt: 1, status: 1, graduated: 1, migratedAt: 1, thresholdSol: 1 };
     const byId = new Map();
     for (const q of [{ config: { $in: [...this.followedConfigs] } }, { feeClaimer: { $in: claimers } }]) {
       for (const d of await this.launches.find({ ...q, createdAt: { $gte: since } }, { projection }).toArray()) byId.set(d._id, d);
@@ -467,7 +467,7 @@ export class OperatorWatch {
         thresholdSol: mine.find((d) => d.thresholdSol)?.thresholdSol ?? this.configs.get(config)?.thresholdSol ?? null,
         day: mine.filter((d) => new Date(d.createdAt) >= new Date(now - 86400_000)).length,
         week: mine.length,
-        graduated: mine.filter((d) => d.graduated).length,
+        graduated: mine.filter((d) => d.graduated || d.migratedAt).length, // migratedAt : tokens d'avant le champ graduated
         lastAt: last,
         running: [...this.active.values()].filter((c) => c.config === config).length,
       };
