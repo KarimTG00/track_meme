@@ -168,6 +168,9 @@ scripts/
 
 ## Journal des modifications
 
+### 2026-12-14
+- **Silence remis à 1,7 s** (décision de l'utilisateur). À 1,3 s, la moitié des trades papier sortaient en moins de 30 s sur une pause ordinaire (40 trades : médiane +1,5 % contre +8,8 % à 1,7 s). Rejeu sur la chaîne de 28 tokens depuis le 13/12 au soir : le silence final avant le retrait s'est allongé (médiane ~5,4 s, de 2,6 à 25 s, contre ~3,6 s avant). Sorties au vrai silence final : 3 à 1,3 s, 6 à 1,7 s, 10 à 2,0 s, 14 à 2,5 s ; pauses ordinaires de 2 s ou plus : 354 sur 78 620 (2 267 à 1,7 s). 2,0 s a été proposé (risque : silence final sous ~2,9 s, 1 fois sur 24 récemment, 2 sur 18 avant) ; l'utilisateur a préféré 1,7 s.
+
 ### 2026-12-13
 - **Silence ramené à 1,3 s** (décision de l'utilisateur, après l'analyse des pauses ; avant : 1,7 s), pour le réel et les variantes papier silence-1s / 2s / 3s. Attention : la flotte fait souvent des pauses de 6 slots (1,29 s), à surveiller (sorties sur une pause ordinaire). L'historique papier garde ses règles d'origine (1,7 s). **Paliers sans Sender ni pourboire** (choix de l'utilisateur) : nœud normal, renvoyés en boucle ; seuls l'achat et la vente finale passent par Sender (`sender.kinds`, pourboire 0,001 SOL). Tests : 60 OK (réel), papier et capital OK.
 - **Sender complet pour l'achat et la vente** (choix de l'utilisateur : « je préfère payer 1,25 % et sortir à temps »). Achat et vente passent par tous les canaux de Sender, Jito compris, avec un pourboire de 0,001 SOL (`sender.fullKinds`, `fullTipLamports`). Les paliers restent en `swqos_only` à 10 000 lamports : 0,001 SOL pour vendre 5 % d'une mise de 0,08 en coûterait 25 %. 59 tests OK.

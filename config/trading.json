@@ -15,7 +15,7 @@
           "6pk2jkmj"
         ],
         "entryDelaySec": 30,
-        "silenceMs": 1300,
+        "silenceMs": 1700,
         "execSec": 1
       },
       {
@@ -29,7 +29,7 @@
           "6pk2jkmj"
         ],
         "entryDelaySec": 30,
-        "silenceMs": 1300,
+        "silenceMs": 1700,
         "execSec": 2,
         "notify": true
       },
@@ -44,7 +44,7 @@
           "6pk2jkmj"
         ],
         "entryDelaySec": 30,
-        "silenceMs": 1300,
+        "silenceMs": 1700,
         "execSec": 3
       }
     ],
@@ -182,7 +182,7 @@
     "maxDailyLossSol": 0.2,
     "reserveSol": 0.02,
     "entryDelaySec": 30,
-    "silenceMs": 1300,
+    "silenceMs": 1700,
     "maxHoldMin": 60,
     "_blindSellSec": "Écoute du pool coupée pendant une position : vente après ce délai (le signal de sortie serait manqué).",
     "blindSellSec": 15,
