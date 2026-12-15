@@ -30,6 +30,7 @@ export class LiveTrader {
     this.paper = db.collection(collections.paper ?? 'paper_trades');
     this.telegram = telegram;
     this.watch = watch;
+    this.takeProfitOn = false; // vente auto à takeProfitPct, réglée depuis l'interface (coupée par défaut)
     this.allowed = new Set(); // nouvelles configs d'une usine autorisées par l'utilisateur (/reel_usine_code)
     this.C = config;
     this.url = watch?.rpcUrl;
@@ -67,6 +68,7 @@ export class LiveTrader {
     this.on = !!s?.on && !!this.wallet;
     this.resets = s?.resets ?? [];
     this.allowed = new Set(s?.allowed ?? []);
+    this.takeProfitOn = !!s?.takeProfitOn;
     await this.#refreshMoney();
     for (const t of await this.trades.find({ status: { $in: ['pending', ...ENGAGED] } }).toArray()) {
       // Achat pas encore envoyé au moment de l'arrêt : abandonné.
@@ -128,6 +130,16 @@ export class LiveTrader {
     this.allowed.add(want);
     log.notice(`Trading RÉEL autorisé sur la config ${link.config} (${link.root})`);
     return { root: link.root };
+  }
+
+  // Vente automatique à takeProfitPct, activée ou coupée depuis l'interface ; s'applique aussi à la position en cours.
+  async setTakeProfit(on) {
+    if (this.C.takeProfitPct == null) return { error: 'objectif absent de config/trading.json' };
+    this.takeProfitOn = !!on;
+    await this.settings.updateOne({ _id: 'state' }, { $set: { takeProfitOn: this.takeProfitOn } }, { upsert: true });
+    log.notice(`Réel : vente automatique à ${pct(this.C.takeProfitPct)} ${this.takeProfitOn ? 'activée' : 'désactivée'}`);
+    await this.#send(`💶 <b>RÉEL</b> · vente automatique à ${pct(this.C.takeProfitPct)} <b>${this.takeProfitOn ? 'activée' : 'désactivée'}</b> depuis l'interface${this.open.size ? ' (position en cours comprise)' : ''}.`);
+    return { on: this.takeProfitOn };
   }
 
   // Plus aucun achat ; les positions ouvertes gardent leur règle de sortie.
@@ -371,7 +383,7 @@ export class LiveTrader {
     // Minuterie de vente armée avant tout message.
     if (t.deadSlot) this.#run(t, this.#sell(t, 'pool vidé pendant l\'achat')); else if (t.sellAsap) this.#run(t, this.#sell(t, t.sellAsap)); else this.#armSilence(t);
     log.notice(`Réel : achat de ${t._id}, ${t.stakeSol} SOL${buyMs != null ? ` en ${secs(buyMs)}` : ''}`);
-    await this.#send(`💶 <b>RÉEL · achat</b> <code>${esc(t._id)}</code>\n<b>${t.stakeSol} SOL</b>${buyMs != null ? ` · passé en ${secs(buyMs)}` : ''} · pool ${t.buyPoolSol?.toFixed(1) ?? '?'} SOL · <a href="https://solscan.io/tx/${rec.signature}">transaction</a>\n${Math.round(this.C.ladderEvery.sell * 100)} % vendus tous les ${pct(this.C.ladderEvery.pct)}, le reste dès ${secs(this.C.silenceMs)} sans échange${this.C.takeProfitPct != null ? ` ou à ${pct(this.C.takeProfitPct)}` : ''} · /reel_vendre pour vendre maintenant`, t);
+    await this.#send(`💶 <b>RÉEL · achat</b> <code>${esc(t._id)}</code>\n<b>${t.stakeSol} SOL</b>${buyMs != null ? ` · passé en ${secs(buyMs)}` : ''} · pool ${t.buyPoolSol?.toFixed(1) ?? '?'} SOL · <a href="https://solscan.io/tx/${rec.signature}">transaction</a>\n${Math.round(this.C.ladderEvery.sell * 100)} % vendus tous les ${pct(this.C.ladderEvery.pct)}, le reste dès ${secs(this.C.silenceMs)} sans échange${this.takeProfitOn && this.C.takeProfitPct != null ? ` ou à ${pct(this.C.takeProfitPct)}` : ''} · /reel_vendre pour vendre maintenant`, t);
     return t;
   }
 
@@ -417,8 +429,8 @@ export class LiveTrader {
     const realized = (t.sells ?? []).reduce((a, x) => a + (x.sol ?? 0), 0);
     t.lastPct = ((realized + this.#worth(t, t.tokensLeft ?? t.tokens, s)) / t.stakeSol - 1) * 100;
     if (p > (t.peakPct ?? 0)) t.peakPct = p;
-    // Objectif atteint : tout le reste est vendu d'un coup (demande de l'utilisateur, +100 %).
-    if (this.C.takeProfitPct != null && p >= this.C.takeProfitPct) { this.#run(t, this.#sell(t, `objectif ${pct(this.C.takeProfitPct)} atteint`)); return; }
+    // Objectif atteint, si activé dans l'interface : tout le reste est vendu d'un coup (demande de l'utilisateur, +100 %).
+    if (this.takeProfitOn && this.C.takeProfitPct != null && p >= this.C.takeProfitPct) { this.#run(t, this.#sell(t, `objectif ${pct(this.C.takeProfitPct)} atteint`)); return; }
     const e = this.C.ladderEvery;
     const steps = e ? Math.floor(p / e.pct) - (t.step ?? 0) : 0;
     if (steps <= 0 || t.partial) return; // un seul palier en route à la fois ; les suivants partent au prochain échange
@@ -614,7 +626,7 @@ export class LiveTrader {
     const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
     return {
       days, on: this.on, wallet: this.wallet?.address ?? null, walletError: this.walletError, balance: this.wallet ? await this.balance().catch(() => null) : null,
-      money: await this.#refreshMoney(), config: this.C, allowed: [...this.allowed], open: [...this.open.values()], recent: docs.slice(0, 8), n: real.length, failedBuys: docs.length - real.length,
+      money: await this.#refreshMoney(), config: this.C, takeProfitOn: this.takeProfitOn, allowed: [...this.allowed], open: [...this.open.values()], recent: docs.slice(0, 8), n: real.length, failedBuys: docs.length - real.length,
       wins: real.filter((d) => d.pnlSol > 0).length, rugs: real.filter((d) => d.rug).length, pnl: docs.reduce((a, d) => a + (d.pnlSol ?? 0), 0), day: await this.#dayPnl(now),
       sellMs: real.map((d) => d.sellMs).filter((x) => x != null), buyMs: median(real.map((d) => d.buyMs).filter((x) => x != null)),
       compared: same.length, realAvg: avg(same.map((d) => d.pnlPct)), paperAvg: PAPER.map((v) => avg(same.map((d) => paper.get(`${v}:${d._id}`)))),
@@ -627,6 +639,7 @@ export function formatLive(s) {
     `💶 <b>Trading RÉEL</b> : ${s.on ? '🟢 actif' : '⚪ arrêté'} · capital en jeu <b>${s.money.capital.toFixed(4)} SOL</b> · mis de côté <b>${s.money.aside.toFixed(4)} SOL</b>`,
     s.wallet ? `Portefeuille <code>${s.wallet}</code> · solde ${s.balance == null ? '?' : `${s.balance.toFixed(4)} SOL`}` : `❌ ${esc(s.walletError ?? 'SOLANA_PRIVATE_KEY absente sur Railway')}`,
     `Usines : ${[...s.config.factories, ...s.allowed].join(', ')} · ${s.config.maxOpen} position(s) au plus · perte maximale ${s.config.maxDailyLossSol} SOL sur 24 h (résultat 24 h : ${sol(s.day)})`,
+    ...(s.config.takeProfitPct != null ? [`Vente automatique à ${pct(s.config.takeProfitPct)} : ${s.takeProfitOn ? '🟢 activée' : '⚪ désactivée'} (bouton dans l'interface)`] : []),
     `${s.on ? '/reel_off pour arrêter les achats' : `/reel_on pour activer (/reel_on ${s.config.stakeSol} pour repartir d'un montant)`} · /reel_vendre pour tout vendre`,
   ].join('\n')];
   if (s.n) {

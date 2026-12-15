@@ -67,6 +67,8 @@ a { color: var(--series-1); }
 .pos-foot { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-2); }
 .position:not(.clickable) { cursor: default; }
 .real .tiles { margin-bottom: 12px; }
+.takeprofit { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 12px; }
+.takeprofit .live { font-size: inherit; }
 .real .table-wrap { margin-top: 12px; }
 .real tbody tr { cursor: default; }
 .sell { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }

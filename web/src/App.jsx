@@ -55,6 +55,32 @@ function SellButton({ t, kind, onDone }) {
   return <span className="sell"><button type="button" className={`sell-btn ${step === 'confirm' ? 'armed' : ''}`} onClick={click} disabled={step === 'sending' || step === 'sent'}>{label}</button>{error && <span className="neg small" role="alert">{error}</span>}</span>;
 }
 
+// Vente automatique du réel à son objectif : activée ou coupée en un clic, appliquée tout de suite (position en cours comprise).
+function TakeProfit({ real, onDone }) {
+  const [on, setOn] = useState(real.takeProfitOn);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  useEffect(() => { if (!busy) setOn(real.takeProfitOn); }, [real.takeProfitOn, busy]);
+  if (real.takeProfitPct == null) return null;
+  const click = async () => {
+    setBusy(true); setError(null);
+    try {
+      const r = await fetch('/api/takeprofit', { method: 'POST', headers: { 'content-type': 'application/json', 'x-track-meme': '1' }, body: JSON.stringify({ on: !on }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error ?? `erreur ${r.status}`);
+      setOn(j.on);
+      onDone?.();
+    } catch (err) { setError(err.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="takeprofit">
+      <span>Vente automatique à <b>+{real.takeProfitPct} %</b> : <span className={on ? 'live' : 'muted'}>● {on ? 'activée' : 'désactivée'}</span></span>
+      <button type="button" className="sell-btn" aria-pressed={on} onClick={click} disabled={busy}>{busy ? 'Envoi…' : on ? 'Désactiver' : 'Activer'}</button>
+      {error && <span className="neg small" role="alert">{error}</span>}
+    </div>
+  );
+}
+
 // Trading réel : capital, position en cours (avec vente à la demande) et derniers trades.
 function Real({ real, now, onDone }) {
   if (!real || (!real.ready && !real.recent.length)) return null;
@@ -68,6 +94,7 @@ function Real({ real, now, onDone }) {
         <Tile label="Mis de côté" value={`${m.aside.toFixed(4)} SOL`} sub="moitié des gains, plus jouée" />
         <Tile label="Résultat net" value={<span className={m.net >= 0 ? 'pos' : 'neg'}>{sol(m.net)}</span>} sub={`${m.n} trade${m.n > 1 ? 's' : ''}, frais compris`} />
       </div>
+      <TakeProfit real={real} onDone={onDone} />
       <div className="open-grid">
         {real.open.map((t) => (
           <div key={t.id} className="position">

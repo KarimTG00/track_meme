@@ -1,5 +1,6 @@
 // Interface web du paper trading : API JSON + page React (web/dist, construite par `npm run build`).
-// Seule action possible : vendre une position (POST /api/sell), papier ou réelle.
+// Actions possibles : vendre une position (POST /api/sell), papier ou réelle ; activer ou couper la vente automatique
+// du réel à son objectif (POST /api/takeprofit).
 // Protégée par mot de passe (WEB_PASSWORD, authentification HTTP Basic). Sans WEB_PASSWORD, le serveur ne démarre pas.
 // Railway fournit PORT ; il faut générer un domaine public dans Railway (Settings → Networking) pour y accéder.
 import { createServer } from 'node:http';
@@ -69,6 +70,7 @@ export class WebServer {
       return res.end('Mot de passe requis');
     }
     if (url.pathname === '/api/sell') return this.sell(req, res);
+    if (url.pathname === '/api/takeprofit') return this.takeProfit(req, res);
     if (url.pathname.startsWith('/api/')) return this.api(url, res);
     return this.static(url, res);
   }
@@ -87,6 +89,18 @@ export class WebServer {
     return json(res, r.error ? 409 : 200, r);
   }
 
+  // Même protection que la vente : POST avec l'en-tête x-track-meme.
+  async takeProfit(req, res) {
+    if (req.method !== 'POST' || req.headers['x-track-meme'] !== '1') return json(res, 405, { error: 'demande refusée' });
+    let raw = '';
+    for await (const c of req) { raw += c; if (raw.length > 200) return json(res, 413, { error: 'demande trop longue' }); }
+    let body;
+    try { body = JSON.parse(raw); } catch { return json(res, 400, { error: 'demande illisible' }); }
+    if (!this.real || typeof body?.on !== 'boolean') return json(res, 400, { error: 'demande invalide' });
+    const r = await this.real.setTakeProfit(body.on);
+    return json(res, r.error ? 409 : 200, r);
+  }
+
   async api(url, res) {
     const p = this.paper;
     if (!p) return json(res, 503, { error: 'paper trading désactivé' });
@@ -99,7 +113,7 @@ export class WebServer {
       return json(res, 200, {
         now: Date.now(), config: { stakeSol: C.stakeSol, maxHoldMin: C.maxHoldMin, tickSec: C.tickSec, variants: C.variants.map(({ factories, id, label, entry, takeProfitPct, stopLossPct, ladder, noGradMin, trailFrom, trail, silenceMs, execSec, entryDelaySec, ladderEvery, capital }) => ({ factories, ladderEvery, capital, id, label, entry, takeProfitPct, stopLossPct, ladder, noGradMin, trailFrom, trail, silenceMs, execSec, entryDelaySec })) },
         open: [...p.open.values()].map((t) => ({ ...view(t), label: p.variantLabel(t.variant ?? t.strategy) })), // label : position d'une variante archivée pas encore finie
-        real: this.real ? { ready: !!this.real.wallet, on: this.real.on, money: this.real.money, open: [...this.real.open.values()].map(viewReal), recent: this.real.recent.map(viewReal) } : null,
+        real: this.real ? { ready: !!this.real.wallet, on: this.real.on, takeProfitOn: this.real.takeProfitOn, takeProfitPct: this.real.C.takeProfitPct ?? null, money: this.real.money, open: [...this.real.open.values()].map(viewReal), recent: this.real.recent.map(viewReal) } : null,
       });
     }
     if (url.pathname === '/api/history') {
