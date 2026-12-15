@@ -168,6 +168,11 @@ scripts/
 
 ## Journal des modifications
 
+### 2026-12-15
+- **Premier trade réel après les corrections** : 3z4P… (2rzaqpgs), achat en 0,5 s, vente en 0,34 s (2 slots, 1er essai, Sender + Jito), −3,1 % (le papier : −4,1 à −3,7 %). Le coût fixe d'un trade était d'environ 3 % (2 pourboires de 0,001 SOL + frais du pool).
+- **Achat retiré de Sender** (proposé, accepté par l'utilisateur) : un achat raté ne fait que manquer un trade ; il part par le nœud normal, renvoyé en boucle, sans pourboire (`sender.kinds` = `["sell"]`). Économie : 0,001 SOL par trade (1,25 % d'une mise de 0,08).
+- **Vente automatique à +100 %** (demande de l'utilisateur) : dès que le token a doublé depuis l'achat (même mesure que les paliers), tout le reste est vendu d'un coup (`live.takeProfitPct`, `takeProfitPct` des variantes papier silence). Tests : 61 OK (réel), papier (nouveau cas : le token double) et capital OK.
+
 ### 2026-12-14
 - **Silence remis à 1,7 s** (décision de l'utilisateur). À 1,3 s, la moitié des trades papier sortaient en moins de 30 s sur une pause ordinaire (40 trades : médiane +1,5 % contre +8,8 % à 1,7 s). Rejeu sur la chaîne de 28 tokens depuis le 13/12 au soir : le silence final avant le retrait s'est allongé (médiane ~5,4 s, de 2,6 à 25 s, contre ~3,6 s avant). Sorties au vrai silence final : 3 à 1,3 s, 6 à 1,7 s, 10 à 2,0 s, 14 à 2,5 s ; pauses ordinaires de 2 s ou plus : 354 sur 78 620 (2 267 à 1,7 s). 2,0 s a été proposé (risque : silence final sous ~2,9 s, 1 fois sur 24 récemment, 2 sur 18 avant) ; l'utilisateur a préféré 1,7 s.
 

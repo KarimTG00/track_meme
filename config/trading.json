@@ -15,6 +15,7 @@
           "6pk2jkmj"
         ],
         "entryDelaySec": 30,
+        "takeProfitPct": 100,
         "silenceMs": 1700,
         "execSec": 1
       },
@@ -29,6 +30,7 @@
           "6pk2jkmj"
         ],
         "entryDelaySec": 30,
+        "takeProfitPct": 100,
         "silenceMs": 1700,
         "execSec": 2,
         "notify": true
@@ -44,6 +46,7 @@
           "6pk2jkmj"
         ],
         "entryDelaySec": 30,
+        "takeProfitPct": 100,
         "silenceMs": 1700,
         "execSec": 3
       }
@@ -199,8 +202,10 @@
     "_resendMs": "Ordre envoyé mais pas encore vu sur la chaîne : la même transaction est renvoyée à ce rythme, au plus resendMaxSec (un envoi unique se perd parfois).",
     "resendMs": 300,
     "resendMaxSec": 40,
-    "_sender": "Helius Sender (ajouté le 2026-12-13) : achat et vente finale envoyés aussi par tous les canaux de Helius, Jito compris (choix de l'utilisateur : « je préfère payer 1,25 % et sortir à temps »). Pourboire obligatoire tipLamports (minimum 0,001 SOL), payé seulement si l'ordre passe. Paliers et fermeture du compte : nœud normal seulement, renvoyés en boucle, sans pourboire (choix de l'utilisateur). minGapMs : écart entre deux renvois (limite de 5 envois par seconde).",
-    "sender": { "enabled": true, "url": "https://beta.helius-rpc.com/fast", "kinds": ["buy", "sell"], "tipLamports": 1000000, "minGapMs": 250 },
+    "_sender": "Helius Sender (ajouté le 2026-12-13) : vente finale envoyée aussi par tous les canaux de Helius, Jito compris (choix de l'utilisateur : « je préfère payer 1,25 % et sortir à temps »). Pourboire obligatoire tipLamports (minimum 0,001 SOL), payé seulement si l'ordre passe. Achat (retiré de Sender le 2026-12-15 : un achat raté ne fait que manquer un trade), paliers et fermeture du compte : nœud normal seulement, renvoyés en boucle, sans pourboire. minGapMs : écart entre deux renvois (limite de 5 envois par seconde).",
+    "sender": { "enabled": true, "url": "https://beta.helius-rpc.com/fast", "kinds": ["sell"], "tipLamports": 1000000, "minGapMs": 250 },
+    "_takeProfitPct": "Vente automatique de tout le reste quand le token a pris ce pourcentage depuis l'achat (demande de l'utilisateur, 2026-12-15). Même règle pour les variantes papier silence.",
+    "takeProfitPct": 100,
     "statusMs": 400,
     "tickSec": 2
   }

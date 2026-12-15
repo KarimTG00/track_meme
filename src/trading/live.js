@@ -35,7 +35,7 @@ export class LiveTrader {
     this.url = watch?.rpcUrl;
     // Helius Sender : chaque ordre part aussi par les connexions rapides de Helius (pourboire inclus dans la transaction).
     const key = (() => { try { return new URL(this.url).searchParams.get('api-key'); } catch { return null; } })();
-    // Achat et vente : tous les canaux de Sender, Jito compris (pourboire de 0,001 SOL).
+    // Vente finale : tous les canaux de Sender, Jito compris (pourboire de 0,001 SOL).
     this.senderUrl = config.sender?.enabled && key ? `${config.sender.url}?api-key=${key}` : null;
     this.senderAt = 0;
     this.senderWarned = false;
@@ -189,7 +189,7 @@ export class LiveTrader {
   // Signe, enregistre la signature, puis envoie.
   async #submit(t, kind, instructions, { preflight = false } = {}) {
     const { blockhash, lastValidBlockHeight } = await this.#freshBlockhash();
-    // Sender seulement pour l'achat et la vente finale ; paliers et fermeture : nœud normal, renvoyés en boucle, sans pourboire.
+    // Sender seulement pour la vente finale (sender.kinds) ; achat, paliers et fermeture : nœud normal, renvoyés en boucle, sans pourboire.
     const viaSender = !!this.senderUrl && !!this.C.sender?.kinds?.includes(kind);
     const senderUrl = viaSender ? this.senderUrl : null;
     if (viaSender) instructions = [...instructions, tipInstruction(this.wallet.address, SENDER_TIP_ACCOUNTS[Math.floor(Math.random() * SENDER_TIP_ACCOUNTS.length)], this.C.sender.tipLamports)];
@@ -371,7 +371,7 @@ export class LiveTrader {
     // Minuterie de vente armée avant tout message.
     if (t.deadSlot) this.#run(t, this.#sell(t, 'pool vidé pendant l\'achat')); else if (t.sellAsap) this.#run(t, this.#sell(t, t.sellAsap)); else this.#armSilence(t);
     log.notice(`Réel : achat de ${t._id}, ${t.stakeSol} SOL${buyMs != null ? ` en ${secs(buyMs)}` : ''}`);
-    await this.#send(`💶 <b>RÉEL · achat</b> <code>${esc(t._id)}</code>\n<b>${t.stakeSol} SOL</b>${buyMs != null ? ` · passé en ${secs(buyMs)}` : ''} · pool ${t.buyPoolSol?.toFixed(1) ?? '?'} SOL · <a href="https://solscan.io/tx/${rec.signature}">transaction</a>\n${Math.round(this.C.ladderEvery.sell * 100)} % vendus tous les ${pct(this.C.ladderEvery.pct)}, le reste dès ${secs(this.C.silenceMs)} sans échange · /reel_vendre pour vendre maintenant`, t);
+    await this.#send(`💶 <b>RÉEL · achat</b> <code>${esc(t._id)}</code>\n<b>${t.stakeSol} SOL</b>${buyMs != null ? ` · passé en ${secs(buyMs)}` : ''} · pool ${t.buyPoolSol?.toFixed(1) ?? '?'} SOL · <a href="https://solscan.io/tx/${rec.signature}">transaction</a>\n${Math.round(this.C.ladderEvery.sell * 100)} % vendus tous les ${pct(this.C.ladderEvery.pct)}, le reste dès ${secs(this.C.silenceMs)} sans échange${this.C.takeProfitPct != null ? ` ou à ${pct(this.C.takeProfitPct)}` : ''} · /reel_vendre pour vendre maintenant`, t);
     return t;
   }
 
@@ -417,6 +417,8 @@ export class LiveTrader {
     const realized = (t.sells ?? []).reduce((a, x) => a + (x.sol ?? 0), 0);
     t.lastPct = ((realized + this.#worth(t, t.tokensLeft ?? t.tokens, s)) / t.stakeSol - 1) * 100;
     if (p > (t.peakPct ?? 0)) t.peakPct = p;
+    // Objectif atteint : tout le reste est vendu d'un coup (demande de l'utilisateur, +100 %).
+    if (this.C.takeProfitPct != null && p >= this.C.takeProfitPct) { this.#run(t, this.#sell(t, `objectif ${pct(this.C.takeProfitPct)} atteint`)); return; }
     const e = this.C.ladderEvery;
     const steps = e ? Math.floor(p / e.pct) - (t.step ?? 0) : 0;
     if (steps <= 0 || t.partial) return; // un seul palier en route à la fois ; les suivants partent au prochain échange
