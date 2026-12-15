@@ -169,8 +169,8 @@
   "live": {
     "_comment": "Trading RÉEL, règle silence (même signal que silence-1s / 2s / 3s), pour mesurer le délai d'une vraie vente. Trois verrous : SOLANA_PRIVATE_KEY dans Railway, enabled ici, /reel_on sur Telegram (coupé au départ). Vente envoyée dès le signal, sans attente ajoutée.",
     "enabled": true,
-    "_factories": "Réel sur 2rzaqpgs uniquement pour le moment (demande de l'utilisateur, 2026-12-12).",
-    "factories": ["2rzaqpgs"],
+    "_factories": "Réel sur 2rzaqpgs (demande de l'utilisateur, 2026-12-12), puis 4tsnwymu ajoutée le 2026-12-15 (papier silence-1s : +19 % en moyenne sur 43 trades, cycles courts peu coûteux). Une position à la fois : le premier token gradué est joué.",
+    "factories": ["2rzaqpgs", "4tsnwymu"],
     "_stakeSol": "Capital de départ, réinvesti de trade en trade (même règle que la variante papier silence-capital). /reel_on 0.05 repart d'un autre montant, entre minStakeSol et maxStakeSol. Sous minStakeSol, le réel s'arrête.",
     "stakeSol": 0.1,
     "minStakeSol": 0.01,
