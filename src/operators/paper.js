@@ -104,11 +104,14 @@ export class PaperTrader {
         this.reserved.add(v.id);
         try { stakeSol = (await this.capital(v)).capital; } catch (e) { this.reserved.delete(v.id); throw e; }
       }
+      // Délai d'entrée propre à une usine (entryDelayByFactory), sinon entryDelaySec.
+      const code = c.config.slice(0, 8).toLowerCase();
+      const delay = v.entryDelayByFactory?.[code] ?? v.entryDelayByFactory?.[c.root] ?? v.entryDelaySec ?? 0;
       const t = {
-        _id, strategy: kind, variant: v.id, rules: rulesOf(v), notify: !!v.notify && c.followed !== false, mint: c._id, config: c.config, pool: c.pool,
+        _id, strategy: kind, variant: v.id, rules: { ...rulesOf(v), ...(v.silenceMs ? { entryDelaySec: delay } : {}) }, notify: !!v.notify && c.followed !== false, mint: c._id, config: c.config, pool: c.pool,
         dammPool: c.dammPool ?? null, solVault: c.solVault ?? null, decimals: c.decimals, alertMessageId: c.messageId ?? null,
         signalAt: new Date(now), status: 'pending', stakeSol,
-        ...(v.silenceMs ? { buyFrom: new Date(new Date(c.migratedAt ?? now).getTime() + (v.entryDelaySec ?? 0) * 1000) } : {}),
+        ...(v.silenceMs ? { buyFrom: new Date(new Date(c.migratedAt ?? now).getTime() + delay * 1000) } : {}),
       };
       try { await this.trades.insertOne(t); this.open.set(_id, t); } finally { this.reserved.delete(v.id); }
       if (isSilence(t)) this.#listen(t);

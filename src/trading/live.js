@@ -309,7 +309,7 @@ export class LiveTrader {
     const code = c.config.slice(0, 8).toLowerCase();
     if (!this.C.factories.includes(code) && !(this.allowed.has(code) && this.C.factories.includes(c.root))) return null;
     if (this.open.has(c._id) || this.open.size >= this.C.maxOpen || this.money.empty) return null;
-    const t = { _id: c._id, config: c.config, decimals: c.decimals, wallet: this.wallet.address, stakeSol: Math.floor(this.money.capital * 1e6) / 1e6, alertMessageId: c.messageId ?? null, status: 'pending', signalAt: new Date(now), buyFrom: new Date(new Date(c.migratedAt ?? now).getTime() + this.C.entryDelaySec * 1000), pool: { pool: c.dammPool, mint: c._id }, txs: [] };
+    const t = { _id: c._id, config: c.config, decimals: c.decimals, wallet: this.wallet.address, stakeSol: Math.floor(this.money.capital * 1e6) / 1e6, alertMessageId: c.messageId ?? null, status: 'pending', signalAt: new Date(now), buyFrom: new Date(new Date(c.migratedAt ?? now).getTime() + (this.C.entryDelayByFactory?.[code] ?? this.C.entryDelayByFactory?.[c.root] ?? this.C.entryDelaySec) * 1000), pool: { pool: c.dammPool, mint: c._id }, txs: [] };
     this.open.set(c._id, t); // place réservée tout de suite
     try {
       await this.trades.insertOne({ ...t }); // identifiant unique : jamais deux achats du même token, même pendant un redéploiement

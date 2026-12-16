@@ -15,7 +15,8 @@
           "6pk2jkmj",
           "2xfh2ymh"
         ],
-        "entryDelaySec": 50,
+        "entryDelaySec": 30,
+        "entryDelayByFactory": { "2rzaqpgs": 50 },
         "silenceMs": 1700,
         "execSec": 1
       },
@@ -30,7 +31,8 @@
           "6pk2jkmj",
           "2xfh2ymh"
         ],
-        "entryDelaySec": 50,
+        "entryDelaySec": 30,
+        "entryDelayByFactory": { "2rzaqpgs": 50 },
         "silenceMs": 1700,
         "execSec": 2,
         "notify": true
@@ -46,7 +48,8 @@
           "6pk2jkmj",
           "2xfh2ymh"
         ],
-        "entryDelaySec": 50,
+        "entryDelaySec": 30,
+        "entryDelayByFactory": { "2rzaqpgs": 50 },
         "silenceMs": 1700,
         "execSec": 3
       },
@@ -61,7 +64,8 @@
           "6pk2jkmj",
           "2xfh2ymh"
         ],
-        "entryDelaySec": 50,
+        "entryDelaySec": 30,
+        "entryDelayByFactory": { "2rzaqpgs": 50 },
         "silenceMs": 1700,
         "execSec": 1,
         "reentry": { "max": 2, "swaps": 3, "minPoolRatio": 0.9, "waitSec": 300 }
@@ -184,13 +188,13 @@
     "txCostSol": 0.0005,
     "rugPoolSol": 0.5,
     "_reentry": "Variante silence-rachat (demande de l'utilisateur, 2026-12-16) : la plupart des ventes sur silence sont de faux signaux (pause de la flotte), le prix monte encore d'environ 30 % (médiane) avant le rug. Après une vente sur silence, rachat avec la somme obtenue quand la flotte reprend (swaps échanges) et que le pool a gardé au moins minPoolRatio de son SOL (sinon c'est l'usine qui vend) ; max rachats par trade ; sans reprise après waitSec, fin du trade. Même vente que silence-1s (execSec 1).",
-    "_silence": "Variantes silence-1s / 2s / 3s (demande de l'utilisateur, 2026-12-12) : la flotte de portefeuilles de 2rzaqpgs cesse d'échanger environ 5 s avant le retrait de la liquidité. Achat entryDelaySec après la graduation, vente après silenceMs sans échange sur le pool (écoute directe). execSec : durée simulée de l'achat et de la vente (les trois variantes ne diffèrent que par elle). factories : usines concernées (dhsgsoiw et 4tsnwymu ajoutées le 2026-12-12 : même silence avant le retrait ; 6pk2jkmj ajoutée ensuite : même silence, mais 7 tokens analysés seulement ; 2xfh2ymh ajoutée le 2026-12-16 à la demande de l'utilisateur, papier seulement)."
+    "_silence": "entryDelayByFactory : délai d'entrée propre à une usine (2rzaqpgs à 50 s depuis le 2026-12-16, demande de l'utilisateur : plusieurs cycles ruggent avant +44 s ; les autres usines restent à 30 s). Variantes silence-1s / 2s / 3s (demande de l'utilisateur, 2026-12-12) : la flotte de portefeuilles de 2rzaqpgs cesse d'échanger environ 5 s avant le retrait de la liquidité. Achat entryDelaySec après la graduation, vente après silenceMs sans échange sur le pool (écoute directe). execSec : durée simulée de l'achat et de la vente (les trois variantes ne diffèrent que par elle). factories : usines concernées (dhsgsoiw et 4tsnwymu ajoutées le 2026-12-12 : même silence avant le retrait ; 6pk2jkmj ajoutée ensuite : même silence, mais 7 tokens analysés seulement ; 2xfh2ymh ajoutée le 2026-12-16 à la demande de l'utilisateur, papier seulement)."
   },
   "live": {
     "_comment": "Trading RÉEL, règle silence (même signal que silence-1s / 2s / 3s), pour mesurer le délai d'une vraie vente. Trois verrous : SOLANA_PRIVATE_KEY dans Railway, enabled ici, /reel_on sur Telegram (coupé au départ). Vente envoyée dès le signal, sans attente ajoutée.",
     "enabled": true,
-    "_factories": "Réel sur 2rzaqpgs (demande de l'utilisateur, 2026-12-12), puis 4tsnwymu ajoutée le 2026-12-15 (papier silence-1s : +19 % en moyenne sur 43 trades, cycles courts peu coûteux). Une position à la fois : le premier token gradué est joué.",
-    "factories": ["2rzaqpgs", "4tsnwymu"],
+    "_factories": "Réel sur 2rzaqpgs (demande de l'utilisateur, 2026-12-12), puis 4tsnwymu ajoutée le 2026-12-15 (papier silence-1s : +19 % en moyenne sur 43 trades, cycles courts peu coûteux). 6pk2jkmj ajoutée le 2026-12-16 (demande de l'utilisateur). Une position à la fois : le premier token gradué est joué.",
+    "factories": ["2rzaqpgs", "4tsnwymu", "6pk2jkmj"],
     "_stakeSol": "Capital de départ, réinvesti de trade en trade (même règle que la variante papier silence-capital). /reel_on 0.05 repart d'un autre montant, entre minStakeSol et maxStakeSol. Sous minStakeSol, le réel s'arrête.",
     "stakeSol": 0.1,
     "minStakeSol": 0.01,
@@ -201,7 +205,8 @@
     "_maxDailyLossSol": "Plus d'achat quand la perte nette des trades terminés sur 24 h atteint ce montant (utile si le capital est remis plusieurs fois dans la journée).",
     "maxDailyLossSol": 0.2,
     "reserveSol": 0.02,
-    "entryDelaySec": 50,
+    "entryDelaySec": 30,
+    "entryDelayByFactory": { "2rzaqpgs": 50 },
     "silenceMs": 1700,
     "maxHoldMin": 60,
     "_blindSellSec": "Écoute du pool coupée pendant une position : vente après ce délai (le signal de sortie serait manqué).",
