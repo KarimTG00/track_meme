@@ -12,7 +12,8 @@
           "2rzaqpgs",
           "dhsgsoiw",
           "4tsnwymu",
-          "6pk2jkmj"
+          "6pk2jkmj",
+          "2xfh2ymh"
         ],
         "entryDelaySec": 30,
         "silenceMs": 1700,
@@ -26,7 +27,8 @@
           "2rzaqpgs",
           "dhsgsoiw",
           "4tsnwymu",
-          "6pk2jkmj"
+          "6pk2jkmj",
+          "2xfh2ymh"
         ],
         "entryDelaySec": 30,
         "silenceMs": 1700,
@@ -41,7 +43,8 @@
           "2rzaqpgs",
           "dhsgsoiw",
           "4tsnwymu",
-          "6pk2jkmj"
+          "6pk2jkmj",
+          "2xfh2ymh"
         ],
         "entryDelaySec": 30,
         "silenceMs": 1700,
@@ -164,7 +167,7 @@
     "feePct": 1,
     "txCostSol": 0.0005,
     "rugPoolSol": 0.5,
-    "_silence": "Variantes silence-1s / 2s / 3s (demande de l'utilisateur, 2026-12-12) : la flotte de portefeuilles de 2rzaqpgs cesse d'échanger environ 5 s avant le retrait de la liquidité. Achat entryDelaySec après la graduation, vente après silenceMs sans échange sur le pool (écoute directe). execSec : durée simulée de l'achat et de la vente (les trois variantes ne diffèrent que par elle). factories : usines concernées (dhsgsoiw et 4tsnwymu ajoutées le 2026-12-12 : même silence avant le retrait ; 6pk2jkmj ajoutée ensuite : même silence, mais 7 tokens analysés seulement)."
+    "_silence": "Variantes silence-1s / 2s / 3s (demande de l'utilisateur, 2026-12-12) : la flotte de portefeuilles de 2rzaqpgs cesse d'échanger environ 5 s avant le retrait de la liquidité. Achat entryDelaySec après la graduation, vente après silenceMs sans échange sur le pool (écoute directe). execSec : durée simulée de l'achat et de la vente (les trois variantes ne diffèrent que par elle). factories : usines concernées (dhsgsoiw et 4tsnwymu ajoutées le 2026-12-12 : même silence avant le retrait ; 6pk2jkmj ajoutée ensuite : même silence, mais 7 tokens analysés seulement ; 2xfh2ymh ajoutée le 2026-12-16 à la demande de l'utilisateur, papier seulement)."
   },
   "live": {
     "_comment": "Trading RÉEL, règle silence (même signal que silence-1s / 2s / 3s), pour mesurer le délai d'une vraie vente. Trois verrous : SOLANA_PRIVATE_KEY dans Railway, enabled ici, /reel_on sur Telegram (coupé au départ). Vente envoyée dès le signal, sans attente ajoutée.",

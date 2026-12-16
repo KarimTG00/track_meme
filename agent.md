@@ -168,6 +168,9 @@ scripts/
 
 ## Journal des modifications
 
+### 2026-12-16
+- **Usine `2xfh2ymh` ajoutée** (demande de l'utilisateur) aux usines suivies (`config/operators.json`, config `2Xfh2YmhXVcT…`) et aux variantes papier silence-1s / 2s / 3s. **Pas au réel** (`live.factories` inchangé : 2rzaqpgs, 4tsnwymu), ni à silence-capital.
+
 ### 2026-12-15
 - **4tsnwymu ajoutée au trading réel** (demande de l'utilisateur), à côté de 2rzaqpgs, sans autre changement. Analyse du jour : sur 2rzaqpgs, les cycles avortés (exécutant sans gros achat de 16 à 24 SOL, revente de 64 à 89 % du pool entre +12 et +44 s) causent les grosses pertes (cycles de moins de 90 s : −18 % en papier, contre +15 % pour les autres) ; les achats extérieurs des 30 premières secondes ne les distinguent pas. 4tsnwymu : +19 % en moyenne sur 43 trades papier, cycles courts à −2 %, active environ de 3 h à 17 h (Paris).
 - **Bouton de vente automatique à +100 % dans l'interface** (demande de l'utilisateur), **coupée par défaut**. Section « Trading réel » : Activer / Désactiver, appliqué tout de suite, position en cours comprise (vendue au prochain échange si elle a déjà doublé). Réglage gardé en base (`live_settings.takeProfitOn`), route `POST /api/takeprofit` (même protection que la vente : en-tête `x-track-meme`), message Telegram à chaque changement, état affiché dans `/reel`. Les variantes papier n'ont plus d'objectif : elles mesurent la règle silence seule. Vérifié dans le navigateur (données papier réelles en lecture seule, faux réel) sur ordinateur et mobile ; tests : 65 OK (réel), papier OK.

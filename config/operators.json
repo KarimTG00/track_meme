@@ -12,7 +12,7 @@
   },
   "followed": {
     "_comment": "Opérateur suivi avec alertes Telegram (celui de zMEMO, choisi par l'utilisateur le 2026-12-09) : config de courbe ou bénéficiaire des frais / tokens restants connus. Une nouvelle config d'un exécutant suivi est apprise automatiquement. Les autres usines sont enregistrées en silence (statistiques dans /operateur).",
-    "configs": ["5Hobdq6FgNoaAtANkL22UH8JgKggM435NZkiv83L3Prv", "DHSGSoiWCAhjJ6EFBzGBX4VuoJpcywEvaNNA9g4Qabvb", "4tsnwYmuepZ8dw2zL9sBxUVpuebbLxhRLFmwfQRdjbiP", "6PK2JkmJsq7V89Q8CeZWKqjCwWsUzd43bGUSjnYVTto5"],
+    "configs": ["5Hobdq6FgNoaAtANkL22UH8JgKggM435NZkiv83L3Prv", "DHSGSoiWCAhjJ6EFBzGBX4VuoJpcywEvaNNA9g4Qabvb", "4tsnwYmuepZ8dw2zL9sBxUVpuebbLxhRLFmwfQRdjbiP", "6PK2JkmJsq7V89Q8CeZWKqjCwWsUzd43bGUSjnYVTto5", "2Xfh2YmhXVcTqadhahzkttMyBvyBhn38EFpoxDW1oQCX"],
     "feeClaimers": ["HMfHcRJkzeSTr8BdABv6xwNxE9LWbDMm5eG1Wi82UfGC"]
   },
   "follow": {
