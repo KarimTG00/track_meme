@@ -15,7 +15,7 @@
           "6pk2jkmj",
           "2xfh2ymh"
         ],
-        "entryDelaySec": 30,
+        "entryDelaySec": 50,
         "silenceMs": 1700,
         "execSec": 1
       },
@@ -30,7 +30,7 @@
           "6pk2jkmj",
           "2xfh2ymh"
         ],
-        "entryDelaySec": 30,
+        "entryDelaySec": 50,
         "silenceMs": 1700,
         "execSec": 2,
         "notify": true
@@ -46,7 +46,7 @@
           "6pk2jkmj",
           "2xfh2ymh"
         ],
-        "entryDelaySec": 30,
+        "entryDelaySec": 50,
         "silenceMs": 1700,
         "execSec": 3
       },
@@ -61,7 +61,7 @@
           "6pk2jkmj",
           "2xfh2ymh"
         ],
-        "entryDelaySec": 30,
+        "entryDelaySec": 50,
         "silenceMs": 1700,
         "execSec": 1,
         "reentry": { "max": 2, "swaps": 3, "minPoolRatio": 0.9, "waitSec": 300 }
@@ -201,7 +201,7 @@
     "_maxDailyLossSol": "Plus d'achat quand la perte nette des trades terminés sur 24 h atteint ce montant (utile si le capital est remis plusieurs fois dans la journée).",
     "maxDailyLossSol": 0.2,
     "reserveSol": 0.02,
-    "entryDelaySec": 30,
+    "entryDelaySec": 50,
     "silenceMs": 1700,
     "maxHoldMin": 60,
     "_blindSellSec": "Écoute du pool coupée pendant une position : vente après ce délai (le signal de sortie serait manqué).",
