@@ -49,6 +49,22 @@
         "entryDelaySec": 30,
         "silenceMs": 1700,
         "execSec": 3
+      },
+      {
+        "id": "silence-rachat",
+        "label": "silence, rachat si la flotte reprend (2 fois au plus)",
+        "entry": "graduation",
+        "factories": [
+          "2rzaqpgs",
+          "dhsgsoiw",
+          "4tsnwymu",
+          "6pk2jkmj",
+          "2xfh2ymh"
+        ],
+        "entryDelaySec": 30,
+        "silenceMs": 1700,
+        "execSec": 1,
+        "reentry": { "max": 2, "swaps": 3, "minPoolRatio": 0.9, "waitSec": 300 }
       }
     ],
     "_archived": "Anciennes variantes, arrêtées le 2026-12-12 (demande de l'utilisateur) : plus aucun nouveau trade, cachées dans l'interface et /papier. Leur historique reste dans la collection paper_trades. Définitions gardées pour l'analyse et pour finir les positions encore ouvertes.",
@@ -167,6 +183,7 @@
     "feePct": 1,
     "txCostSol": 0.0005,
     "rugPoolSol": 0.5,
+    "_reentry": "Variante silence-rachat (demande de l'utilisateur, 2026-12-16) : la plupart des ventes sur silence sont de faux signaux (pause de la flotte), le prix monte encore d'environ 30 % (médiane) avant le rug. Après une vente sur silence, rachat avec la somme obtenue quand la flotte reprend (swaps échanges) et que le pool a gardé au moins minPoolRatio de son SOL (sinon c'est l'usine qui vend) ; max rachats par trade ; sans reprise après waitSec, fin du trade. Même vente que silence-1s (execSec 1).",
     "_silence": "Variantes silence-1s / 2s / 3s (demande de l'utilisateur, 2026-12-12) : la flotte de portefeuilles de 2rzaqpgs cesse d'échanger environ 5 s avant le retrait de la liquidité. Achat entryDelaySec après la graduation, vente après silenceMs sans échange sur le pool (écoute directe). execSec : durée simulée de l'achat et de la vente (les trois variantes ne diffèrent que par elle). factories : usines concernées (dhsgsoiw et 4tsnwymu ajoutées le 2026-12-12 : même silence avant le retrait ; 6pk2jkmj ajoutée ensuite : même silence, mais 7 tokens analysés seulement ; 2xfh2ymh ajoutée le 2026-12-16 à la demande de l'utilisateur, papier seulement)."
   },
   "live": {
@@ -206,6 +223,8 @@
     "sender": { "enabled": true, "url": "https://beta.helius-rpc.com/fast", "kinds": ["sell"], "tipLamports": 1000000, "minGapMs": 250 },
     "_takeProfitPct": "Vente automatique de tout le reste quand le token a pris ce pourcentage depuis l'achat (demande de l'utilisateur, 2026-12-15). Activée ou coupée en temps réel par le bouton de l'interface (live_settings, takeProfitOn), coupée par défaut. Le papier ne l'applique pas : il mesure la règle silence seule.",
     "takeProfitPct": 100,
+    "_reentry": "Rachat après une vente sur silence quand la flotte reprend (même règle que la variante papier silence-rachat), 2 fois au plus par trade. Activé ou coupé en temps réel par un bouton de l'interface (live_settings, reentryOn), coupé par défaut. Le rachat n'engage que la somme obtenue par la vente sur silence.",
+    "reentry": { "max": 2, "swaps": 3, "minPoolRatio": 0.9, "waitSec": 300 },
     "statusMs": 400,
     "tickSec": 2
   }

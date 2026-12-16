@@ -8,6 +8,8 @@
 // Variantes « silence » (silenceMs) : la flotte de portefeuilles de l'usine cesse d'échanger quelques secondes avant le
 // retrait de la liquidité. Le pool est écouté en direct (poolfeed.js) ; après silenceMs sans échange, vente remplie
 // execSec plus tard (durée simulée d'une vraie transaction), au prix de ce moment.
+// Rachat (reentry, variante silence-rachat) : après une vente sur silence, si la flotte reprend (reentry.swaps échanges)
+// et que le pool a gardé son SOL (reentry.minPoolRatio), la somme de la vente est rachetée ; reentry.max rachats au plus.
 import { readFileSync } from 'node:fs';
 import { log } from '../lib/logger.js';
 import { decodePool, decodeDamm, tokenAmount, priceOf } from './watch.js';
@@ -28,7 +30,7 @@ const variantOf = (t) => t.variant ?? t.strategy;
 // Paliers réguliers (ladderEvery : { pct, sell }) : sell de la position de départ vendu tous les pct % de hausse, jusqu'à épuisement.
 export const ladderFrom = (e) => (e ? Array.from({ length: Math.ceil(1 / e.sell - 1e-9) }, (_, i) => ({ at: e.pct * (i + 1), sell: e.sell })) : []);
 // Règles d'une variante, gardées sur le trade (un redémarrage ou un changement de config ne change pas une position ouverte).
-const rulesOf = (v) => ({ takeProfitPct: v.takeProfitPct ?? null, stopLossPct: v.stopLossPct ?? null, ladder: v.ladder ?? ladderFrom(v.ladderEvery), ...(v.ladderEvery ? { ladderEvery: v.ladderEvery } : {}), noGradMin: v.noGradMin ?? null, trailFrom: v.trailFrom ?? null, trail: v.trail ?? null, ...(v.silenceMs ? { silenceMs: v.silenceMs, execSec: v.execSec ?? 2, entryDelaySec: v.entryDelaySec ?? 0 } : {}) });
+const rulesOf = (v) => ({ takeProfitPct: v.takeProfitPct ?? null, stopLossPct: v.stopLossPct ?? null, ladder: v.ladder ?? ladderFrom(v.ladderEvery), ...(v.ladderEvery ? { ladderEvery: v.ladderEvery } : {}), noGradMin: v.noGradMin ?? null, trailFrom: v.trailFrom ?? null, trail: v.trail ?? null, ...(v.silenceMs ? { silenceMs: v.silenceMs, execSec: v.execSec ?? 2, entryDelaySec: v.entryDelaySec ?? 0 } : {}), ...(v.reentry ? { reentry: v.reentry } : {}) });
 // Texte court des règles (messages Telegram).
 export const rulesText = (r) => [
   ...(r.ladderEvery ? [`${Math.round(r.ladderEvery.sell * 100)} % vendus tous les ${pct(r.ladderEvery.pct)}`] : (r.ladder ?? []).map((l) => `${Math.round(l.sell * 100)} % à ${pct(l.at)}`)),
@@ -37,6 +39,7 @@ export const rulesText = (r) => [
   r.stopLossPct != null && `stop ${pct(-r.stopLossPct)}`,
   r.noGradMin != null && `sortie sans graduation après ${r.noGradMin} min`,
   r.silenceMs && `achat ${r.entryDelaySec} s après la graduation, vente après ${(r.silenceMs / 1000).toFixed(1).replace('.', ',')} s sans échange, ordres remplis en ${r.execSec} s`,
+  r.reentry && `rachat si la flotte reprend (${r.reentry.max} fois au plus)`,
 ].filter(Boolean).join(' · ');
 
 // Produit constant : SOL reçu en vendant pour une valeur v (au prix affiché) dans un pool de R SOL, et l'inverse à l'achat.
@@ -67,7 +70,7 @@ export class PaperTrader {
   }
 
   async start() {
-    for (const t of await this.trades.find({ status: { $in: ['pending', 'open', 'closing'] } }).toArray()) {
+    for (const t of await this.trades.find({ status: { $in: ['pending', 'open', 'closing', 'out'] } }).toArray()) {
       this.open.set(t._id, t);
       if (isSilence(t)) this.#listen(t);
     }
@@ -126,6 +129,7 @@ export class PaperTrader {
     const reason = 'vente demandée dans l\'interface';
     if (t.status === 'pending') { await this.#finish(t, { now, reason: 'achat annulé dans l\'interface', solOut: t.stakeSol, cancelled: true }); return { ok: true, cancelled: true }; }
     if (t.status === 'closing') return { ok: true, already: true };
+    if (t.status === 'out') { await this.#finish(t, { now, reason: `${t.exitReason}, puis ${reason} (hors position)`, solOut: t.realizedSol ?? 0 }); return { ok: true }; }
     const ms = (t.rules?.execSec ?? 0) * 1000;
     Object.assign(t, { status: 'closing', exitSignalAt: new Date(now), sellAt: new Date(now + ms), exitReason: reason, partial: null });
     const g = isSilence(t) ? this.pools.get(t.dammPool) : null;
@@ -212,6 +216,20 @@ export class PaperTrader {
       t.silence.resumed = true;
       this.trades.updateOne({ _id: t._id }, { $set: { silence: t.silence } }).catch(() => {});
     }
+    // Rachat : la flotte a repris (assez d'échanges) et le pool a gardé son SOL (pas une vente de l'usine).
+    for (const t of g.trades.values()) {
+      if (t.status !== 'out' || t.ordered) continue;
+      t.outSwaps = (t.outSwaps ?? 0) + 1;
+      const R = t.rules.reentry;
+      if (t.outSwaps < R.swaps || s.sol < t.outPoolSol * R.minPoolRatio) continue;
+      t.ordered = true;
+      this.#order(g, t.rules.execSec * 1000, async () => {
+        const m = this.#quoteOf(t);
+        if (t.status !== 'out' || !this.open.has(t._id)) return;
+        if (!m || m.dead || m.R < t.outPoolSol * R.minPoolRatio) { t.ordered = false; return; }
+        await this.#fillRebuy(t, m, Date.now());
+      });
+    }
     this.#armSilence(address, g);
     // Achat : au premier échange vu une fois le délai d'entrée passé (le pool est actif), rempli execSec plus tard.
     for (const t of g.trades.values()) {
@@ -252,7 +270,7 @@ export class PaperTrader {
       // Achat pas encore rempli : on regarde de nouveau dans un instant.
       if (t.status === 'pending' || left > 0) { next = Math.min(next ?? Infinity, Math.max(50, left)); continue; }
       t.silence = { at: new Date(now), quietMs: quiet, lastSwapAt: new Date(s.lastSwapAt), lastSwapSlot: s.lastSwapSlot, slot: this.feed.slot, leadMs: null };
-      Object.assign(t, { status: 'closing', exitSignalAt: new Date(now), sellAt: new Date(now + t.rules.execSec * 1000), exitReason: `plus d'échange depuis ${(quiet / 1000).toFixed(1)} s`, partial: null });
+      Object.assign(t, { status: 'closing', exitSignalAt: new Date(now), sellAt: new Date(now + t.rules.execSec * 1000), exitReason: `plus d'échange depuis ${(quiet / 1000).toFixed(1)} s`, partial: null, silenceExit: true });
       this.trades.updateOne({ _id: t._id }, { $set: { status: 'closing', exitSignalAt: t.exitSignalAt, sellAt: t.sellAt, exitReason: t.exitReason, silence: t.silence, peakPct: t.peakPct } })
         .catch((e) => log.warn(`Papier : signal de silence non enregistré (${e.message})`));
       this.#order(g, t.rules.execSec * 1000, async () => {
@@ -277,7 +295,7 @@ export class PaperTrader {
       }
       if (!this.open.has(t._id)) continue;
       const m = { price: 0, R: 0, dead: true, phase: 'pool final' };
-      jobs.push(t.status === 'pending' ? this.#fillBuy(t, m, now) : t.status === 'closing' ? this.#fillSell(t, m, now) : this.#check(t, m, now));
+      jobs.push(t.status === 'pending' ? this.#fillBuy(t, m, now) : t.status === 'closing' ? this.#fillSell(t, m, now) : t.status === 'out' ? this.#finish(t, { now, reason: `${t.exitReason}, pas de rachat (pool vidé ensuite)`, solOut: t.realizedSol ?? 0 }) : this.#check(t, m, now));
     }
     Promise.all(jobs).catch((e) => log.warn(`Papier : fin de pool mal enregistrée (${e.message})`)).finally(() => this.#unlisten(address, g));
   }
@@ -303,6 +321,12 @@ export class PaperTrader {
     const live = this.#quoteOf(t);
     if (t.status === 'pending') {
       if (m.dead || now > new Date(t.buyFrom).getTime() + ENTRY_WAIT_MS) return this.#finish(t, { now, reason: m.dead ? 'pool vidé avant l\'achat' : 'aucun échange au moment d\'acheter', solOut: t.stakeSol, cancelled: true });
+      return null;
+    }
+    // Hors position après une vente sur silence : fin si le pool est vidé ou si la flotte ne reprend pas.
+    if (t.status === 'out') {
+      if (m.dead) return this.#finish(t, { now, reason: `${t.exitReason}, pas de rachat (pool vidé ensuite)`, solOut: t.realizedSol ?? 0 });
+      if (now - new Date(t.outAt).getTime() > t.rules.reentry.waitSec * 1000) return this.#finish(t, { now, reason: `${t.exitReason}, pas de reprise de la flotte`, solOut: t.realizedSol ?? 0 });
       return null;
     }
     // Vente en cours : remplie par l'écoute directe ; le relevé ne sert qu'en retard ou si le pool est déjà vidé.
@@ -408,7 +432,33 @@ export class PaperTrader {
 
   async #fillSell(t, m, now) {
     if (m.dead) return this.#finish(t, { now, reason: `${t.exitReason}, mais pool vidé avant la vente (rug)`, solOut: t.realizedSol ?? 0 });
+    const R = t.rules?.reentry;
+    if (R && t.silenceExit && (t.reentries ?? 0) < R.max) return this.#goOut(t, m, now);
     return this.#finish(t, { now, reason: t.exitReason, solOut: this.#value(t, m) });
+  }
+
+  // Vente sur silence d'une variante à rachat : tout est vendu, la position attend une reprise de la flotte.
+  async #goOut(t, m, now) {
+    const got = this.#sellValue(t.tokensLeft, m);
+    const set = { status: 'out', outAt: new Date(now), outPoolSol: m.R, outSol: got, outSwaps: 0, realizedSol: (t.realizedSol ?? 0) + got, tokensLeft: 0, silenceExit: false, lastPct: ((t.realizedSol ?? 0) + got) / t.stakeSol * 100 - 100 };
+    Object.assign(t, set, { ordered: false });
+    (t.legs ??= []).push({ t: now, kind: 'sell', sol: got, R: m.R });
+    await this.trades.updateOne({ _id: t._id }, { $set: { ...set, legs: t.legs } });
+    log.info(`Papier : ${t._id} vendu sur silence, rachat possible (${(t.reentries ?? 0) + 1}/${t.rules.reentry.max})`);
+  }
+
+  // Rachat avec la somme de la dernière vente sur silence ; la position reprend ses règles (paliers, silence).
+  async #fillRebuy(t, m, now) {
+    const spend = t.outSol * (1 - this.C.feePct / 100) - this.C.txCostSol;
+    if (spend <= 0) return this.#finish(t, { now, reason: t.exitReason, solOut: t.realizedSol ?? 0 });
+    const tokens = buyTokens(spend, m.price, m.R);
+    const set = { status: 'open', tokensLeft: tokens, realizedSol: t.realizedSol - t.outSol, reentries: (t.reentries ?? 0) + 1, exitReason: null, exitSignalAt: null, sellAt: null };
+    Object.assign(t, set, { ordered: false });
+    t.legs.push({ t: now, kind: 'rebuy', sol: t.outSol, R: m.R });
+    await this.trades.updateOne({ _id: t._id }, { $set: { ...set, legs: t.legs } });
+    log.info(`Papier : rachat ${t._id} (${t.reentries}/${t.rules.reentry.max}), pool ${m.R.toFixed(1)} SOL`);
+    const g = this.pools.get(t.dammPool);
+    if (g) this.#armSilence(t.dammPool, g);
   }
 
   async #finish(t, { now, reason, solOut, cancelled = false }) {

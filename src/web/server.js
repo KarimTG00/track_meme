@@ -1,6 +1,6 @@
 // Interface web du paper trading : API JSON + page React (web/dist, construite par `npm run build`).
 // Actions possibles : vendre une position (POST /api/sell), papier ou réelle ; activer ou couper la vente automatique
-// du réel à son objectif (POST /api/takeprofit).
+// du réel à son objectif (POST /api/takeprofit) et le rachat du réel après une vente sur silence (POST /api/reentry).
 // Protégée par mot de passe (WEB_PASSWORD, authentification HTTP Basic). Sans WEB_PASSWORD, le serveur ne démarre pas.
 // Railway fournit PORT ; il faut générer un domaine public dans Railway (Settings → Networking) pour y accéder.
 import { createServer } from 'node:http';
@@ -24,7 +24,7 @@ const view = (t, withSeries = false) => {
     id: t._id, strategy: t.strategy, variant: t.variant ?? t.strategy, rules: t.rules ?? null, mint: t.mint, factory: String(t.config ?? '').slice(0, 8).toLowerCase(), status: t.status,
     stakeSol: t.stakeSol, signalAt: t.signalAt, openedAt: t.openedAt ?? null, closedAt: t.closedAt ?? null,
     entryPhase: t.entryPhase ?? null, phase: t.phase ?? t.entryPhase ?? null, lastPct: t.lastPct ?? null, peakPct: t.peakPct ?? null,
-    pnlPct: t.pnlPct ?? null, pnlSol: t.pnlSol ?? null, rug: t.rug ?? (t.status === 'closed' && t.solOut === 0), sells: t.sells ?? [], realizedSol: t.realizedSol ?? 0, leftPct: t.tokens ? Math.round(((t.tokensLeft ?? t.tokens) / t.tokens) * 100) : 100, holdMin: t.holdMin ?? null, exitReason: t.exitReason ?? null, silence: t.silence ?? null,
+    pnlPct: t.pnlPct ?? null, pnlSol: t.pnlSol ?? null, rug: t.rug ?? (t.status === 'closed' && t.solOut === 0), sells: t.sells ?? [], realizedSol: t.realizedSol ?? 0, leftPct: t.tokens ? Math.round(((t.tokensLeft ?? t.tokens) / t.tokens) * 100) : 100, holdMin: t.holdMin ?? null, exitReason: t.exitReason ?? null, silence: t.silence ?? null, reentries: t.reentries ?? 0, reentryMax: t.rules?.reentry?.max ?? null,
   };
   if (withSeries) o.series = t.series ?? [];
   else o.spark = (t.series ?? []).slice(-150).map((p) => p.p);
@@ -34,7 +34,7 @@ const view = (t, withSeries = false) => {
 // Position réelle, mêmes champs que le papier.
 const viewReal = (t) => ({
   id: t._id, kind: 'real', mint: t._id, factory: String(t.config ?? '').slice(0, 8).toLowerCase(), status: t.status, stakeSol: t.stakeSol, openedAt: t.openedAt ?? null, closedAt: t.closedAt ?? null,
-  lastPct: t.lastPct ?? null, peakPct: t.peakPct ?? null, pnlPct: t.pnlPct ?? null, pnlSol: t.pnlSol ?? null, rug: !!t.rug, sellMs: t.sellMs ?? null, exitReason: t.exitReason ?? null, holdMin: t.holdMin ?? null,
+  lastPct: t.lastPct ?? null, peakPct: t.peakPct ?? null, pnlPct: t.pnlPct ?? null, pnlSol: t.pnlSol ?? null, rug: !!t.rug, sellMs: t.sellMs ?? null, exitReason: t.exitReason ?? null, holdMin: t.holdMin ?? null, reentries: t.reentries ?? 0,
   sells: t.sells ?? [], realizedSol: (t.sells ?? []).reduce((a, x) => a + (x.sol ?? 0), 0), leftPct: Number(t.tokens) ? Math.round((Number(t.tokensLeft ?? t.tokens) / Number(t.tokens)) * 100) : 100, spark: (t.spark ?? []).slice(-150),
 });
 
@@ -70,7 +70,8 @@ export class WebServer {
       return res.end('Mot de passe requis');
     }
     if (url.pathname === '/api/sell') return this.sell(req, res);
-    if (url.pathname === '/api/takeprofit') return this.takeProfit(req, res);
+    if (url.pathname === '/api/takeprofit') return this.toggle(req, res, (on) => this.real.setTakeProfit(on));
+    if (url.pathname === '/api/reentry') return this.toggle(req, res, (on) => this.real.setReentry(on));
     if (url.pathname.startsWith('/api/')) return this.api(url, res);
     return this.static(url, res);
   }
@@ -89,15 +90,15 @@ export class WebServer {
     return json(res, r.error ? 409 : 200, r);
   }
 
-  // Même protection que la vente : POST avec l'en-tête x-track-meme.
-  async takeProfit(req, res) {
+  // Réglage du réel activé ou coupé (objectif, rachat). Même protection que la vente : POST avec l'en-tête x-track-meme.
+  async toggle(req, res, apply) {
     if (req.method !== 'POST' || req.headers['x-track-meme'] !== '1') return json(res, 405, { error: 'demande refusée' });
     let raw = '';
     for await (const c of req) { raw += c; if (raw.length > 200) return json(res, 413, { error: 'demande trop longue' }); }
     let body;
     try { body = JSON.parse(raw); } catch { return json(res, 400, { error: 'demande illisible' }); }
     if (!this.real || typeof body?.on !== 'boolean') return json(res, 400, { error: 'demande invalide' });
-    const r = await this.real.setTakeProfit(body.on);
+    const r = await apply(body.on);
     return json(res, r.error ? 409 : 200, r);
   }
 
@@ -113,7 +114,7 @@ export class WebServer {
       return json(res, 200, {
         now: Date.now(), config: { stakeSol: C.stakeSol, maxHoldMin: C.maxHoldMin, tickSec: C.tickSec, variants: C.variants.map(({ factories, id, label, entry, takeProfitPct, stopLossPct, ladder, noGradMin, trailFrom, trail, silenceMs, execSec, entryDelaySec, ladderEvery, capital }) => ({ factories, ladderEvery, capital, id, label, entry, takeProfitPct, stopLossPct, ladder, noGradMin, trailFrom, trail, silenceMs, execSec, entryDelaySec })) },
         open: [...p.open.values()].map((t) => ({ ...view(t), label: p.variantLabel(t.variant ?? t.strategy) })), // label : position d'une variante archivée pas encore finie
-        real: this.real ? { ready: !!this.real.wallet, on: this.real.on, takeProfitOn: this.real.takeProfitOn, takeProfitPct: this.real.C.takeProfitPct ?? null, money: this.real.money, open: [...this.real.open.values()].map(viewReal), recent: this.real.recent.map(viewReal) } : null,
+        real: this.real ? { ready: !!this.real.wallet, on: this.real.on, takeProfitOn: this.real.takeProfitOn, takeProfitPct: this.real.C.takeProfitPct ?? null, reentryOn: this.real.reentryOn, reentryMax: this.real.C.reentry?.max ?? null, money: this.real.money, open: [...this.real.open.values()].map(viewReal), recent: this.real.recent.map(viewReal) } : null,
       });
     }
     if (url.pathname === '/api/history') {

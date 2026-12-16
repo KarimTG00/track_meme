@@ -36,7 +36,7 @@ function SellButton({ t, kind, onDone }) {
   const [step, setStep] = useState('idle');
   const [error, setError] = useState(null);
   useEffect(() => { if (step !== 'confirm') return undefined; const x = setTimeout(() => setStep('idle'), 5000); return () => clearTimeout(x); }, [step]);
-  if (!['pending', 'buying', 'open'].includes(t.status)) return <span className="muted small">vente en cours…</span>;
+  if (!['pending', 'buying', 'open', 'out'].includes(t.status)) return <span className="muted small">{t.status === 'rebuying' ? 'rachat en cours…' : 'vente en cours…'}</span>;
   const waiting = t.status === 'pending';
   const click = async (e) => {
     e.stopPropagation();
@@ -55,17 +55,17 @@ function SellButton({ t, kind, onDone }) {
   return <span className="sell"><button type="button" className={`sell-btn ${step === 'confirm' ? 'armed' : ''}`} onClick={click} disabled={step === 'sending' || step === 'sent'}>{label}</button>{error && <span className="neg small" role="alert">{error}</span>}</span>;
 }
 
-// Vente automatique du réel à son objectif : activée ou coupée en un clic, appliquée tout de suite (position en cours comprise).
-function TakeProfit({ real, onDone }) {
-  const [on, setOn] = useState(real.takeProfitOn);
+// Réglage du réel activé ou coupé en un clic, appliqué tout de suite (position en cours comprise) :
+// vente automatique à l'objectif, rachat après une vente sur silence.
+function Toggle({ value, url, fem = false, onDone, children }) {
+  const [on, setOn] = useState(value);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
-  useEffect(() => { if (!busy) setOn(real.takeProfitOn); }, [real.takeProfitOn, busy]);
-  if (real.takeProfitPct == null) return null;
+  useEffect(() => { if (!busy) setOn(value); }, [value, busy]);
   const click = async () => {
     setBusy(true); setError(null);
     try {
-      const r = await fetch('/api/takeprofit', { method: 'POST', headers: { 'content-type': 'application/json', 'x-track-meme': '1' }, body: JSON.stringify({ on: !on }) });
+      const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-track-meme': '1' }, body: JSON.stringify({ on: !on }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error ?? `erreur ${r.status}`);
       setOn(j.on);
@@ -74,7 +74,7 @@ function TakeProfit({ real, onDone }) {
   };
   return (
     <div className="takeprofit">
-      <span>Vente automatique à <b>+{real.takeProfitPct} %</b> : <span className={on ? 'live' : 'muted'}>● {on ? 'activée' : 'désactivée'}</span></span>
+      <span>{children} : <span className={on ? 'live' : 'muted'}>● {on ? 'activé' : 'désactivé'}{fem ? 'e' : ''}</span></span>
       <button type="button" className="sell-btn" aria-pressed={on} onClick={click} disabled={busy}>{busy ? 'Envoi…' : on ? 'Désactiver' : 'Activer'}</button>
       {error && <span className="neg small" role="alert">{error}</span>}
     </div>
@@ -85,7 +85,7 @@ function TakeProfit({ real, onDone }) {
 function Real({ real, now, onDone }) {
   if (!real || (!real.ready && !real.recent.length)) return null;
   const m = real.money;
-  const label = { pending: 'achat à venir', buying: 'achat envoyé', open: 'en position', selling: 'vente en cours' };
+  const label = { pending: 'achat à venir', buying: 'achat envoyé', open: 'en position', selling: 'vente en cours', out: 'vendu sur silence, rachat possible', rebuying: 'rachat envoyé' };
   return (
     <section className="card real">
       <h2>Trading réel <span className={real.on ? 'live' : 'muted'}>● {real.on ? 'actif' : 'arrêté (/reel_on sur Telegram)'}</span></h2>
@@ -94,7 +94,8 @@ function Real({ real, now, onDone }) {
         <Tile label="Mis de côté" value={`${m.aside.toFixed(4)} SOL`} sub="moitié des gains, plus jouée" />
         <Tile label="Résultat net" value={<span className={m.net >= 0 ? 'pos' : 'neg'}>{sol(m.net)}</span>} sub={`${m.n} trade${m.n > 1 ? 's' : ''}, frais compris`} />
       </div>
-      <TakeProfit real={real} onDone={onDone} />
+      {real.takeProfitPct != null && <Toggle value={real.takeProfitOn} url="/api/takeprofit" fem onDone={onDone}>Vente automatique à <b>+{real.takeProfitPct} %</b></Toggle>}
+      {real.reentryMax != null && <Toggle value={real.reentryOn} url="/api/reentry" onDone={onDone}>Rachat si la flotte reprend après une vente sur silence (<b>{real.reentryMax} fois</b> au plus)</Toggle>}
       <div className="open-grid">
         {real.open.map((t) => (
           <div key={t.id} className="position">
@@ -108,7 +109,7 @@ function Real({ real, now, onDone }) {
       {!real.open.length && <p className="muted">Aucune position réelle en cours.</p>}
       {real.recent.length > 0 && <div className="table-wrap"><table>
         <thead><tr><th>Vente</th><th>Token</th><th>Usine</th><th className="num">Mise</th><th className="num">Résultat</th><th className="num">SOL</th><th className="num">Délai de vente</th><th>Raison</th></tr></thead>
-        <tbody>{real.recent.map((t) => <tr key={t.id}><td>{dateTime(t.closedAt)}</td><td><code>{short(t.mint)}</code></td><td>{t.factory}</td><td className="num">{t.stakeSol.toFixed(3)}</td><td className="num"><Result v={t.pnlPct} /></td><td className="num">{sol(t.pnlSol)}</td><td className="num">{t.sellMs == null ? '–' : `${(t.sellMs / 1000).toFixed(1).replace('.', ',')} s`}</td><td className="reason">{t.exitReason}</td></tr>)}</tbody>
+        <tbody>{real.recent.map((t) => <tr key={t.id}><td>{dateTime(t.closedAt)}</td><td><code>{short(t.mint)}</code></td><td>{t.factory}</td><td className="num">{t.stakeSol.toFixed(3)}</td><td className="num"><Result v={t.pnlPct} /></td><td className="num">{sol(t.pnlSol)}</td><td className="num">{t.sellMs == null ? '–' : `${(t.sellMs / 1000).toFixed(1).replace('.', ',')} s`}</td><td className="reason">{t.exitReason}{t.reentries ? ` · ${t.reentries} rachat${t.reentries > 1 ? 's' : ''}` : ''}</td></tr>)}</tbody>
       </table></div>}
     </section>
   );
@@ -185,7 +186,7 @@ function OpenPositions({ open, now, onSelect, onDone }) {
             {t.status === 'pending' ? <p className="muted">Achat en attente du prochain relevé…</p> : <>
               <div className="pos-main"><Result v={t.lastPct} big /><span className="muted">token au plus haut {pct(t.peakPct)}</span></div>
               <Spark values={t.spark} levels={levels(rulesOf(t), t.peakPct).map((l) => l.y)} />
-              <div className="pos-foot"><span>{t.status === 'closing' ? 'vente en cours…' : t.phase ?? ''}{t.leftPct < 100 ? ` · ${t.leftPct} % en jeu, ${t.realizedSol.toFixed(3)} SOL encaissés` : ''}</span><span>{mins(now - new Date(t.openedAt).getTime())}</span></div>
+              <div className="pos-foot"><span>{t.status === 'closing' ? 'vente en cours…' : t.status === 'out' ? `vendu sur silence, rachat si la flotte reprend (${(t.reentries ?? 0) + 1}/${t.reentryMax ?? 2})` : t.phase ?? ''}{t.leftPct < 100 ? ` · ${t.leftPct} % en jeu, ${t.realizedSol.toFixed(3)} SOL encaissés` : ''}</span><span>{mins(now - new Date(t.openedAt).getTime())}</span></div>
             </>}
             <SellButton t={t} kind="paper" onDone={onDone} />
           </div>

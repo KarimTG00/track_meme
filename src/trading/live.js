@@ -3,6 +3,8 @@
 // Trois verrous : clé du portefeuille (SOLANA_PRIVATE_KEY, dans Railway seulement), live.enabled, et /reel_on sur Telegram.
 // Déroulé : graduation -> achat au premier échange après entryDelaySec -> écoute du pool -> vente dès silenceMs sans échange.
 // Gains encaissés au fur et à mesure (ladderEvery) et capital réinvesti d'un trade à l'autre (operators/capital.js).
+// Rachat (reentry, bouton de l'interface, coupé par défaut) : après une vente sur silence, la position attend hors marché
+// (statut « out ») ; si la flotte reprend et que le pool a gardé son SOL, la somme de la vente est rachetée (2 fois au plus).
 // Sécurité : un seul achat par token, mise et nombre de positions plafonnés, perte maximale sur 24 h, signature enregistrée
 // en base AVANT l'envoi de l'achat (un redémarrage reprend la position), ventes répétées jusqu'à confirmation.
 import { log } from '../lib/logger.js';
@@ -19,7 +21,7 @@ const secs = (ms) => `${(ms / 1000).toFixed(1).replace('.', ',')} s`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const median = (a) => { const s = a.filter(Number.isFinite).sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };
 const SAFE_EXTENSIONS = new Set(['metadataPointer', 'tokenMetadata']);
-const ENGAGED = ['buying', 'open', 'selling'];
+const ENGAGED = ['buying', 'open', 'selling', 'out', 'rebuying'];
 const POOL_KEEP = 0.9975; // frais du pool mesurés : 0,25 % par échange
 const PAPER = ['silence-1s', 'silence-2s', 'silence-3s'];
 
@@ -31,6 +33,7 @@ export class LiveTrader {
     this.telegram = telegram;
     this.watch = watch;
     this.takeProfitOn = false; // vente auto à takeProfitPct, réglée depuis l'interface (coupée par défaut)
+    this.reentryOn = false; // rachat après une vente sur silence, réglé depuis l'interface (coupé par défaut)
     this.allowed = new Set(); // nouvelles configs d'une usine autorisées par l'utilisateur (/reel_usine_code)
     this.C = config;
     this.url = watch?.rpcUrl;
@@ -69,6 +72,7 @@ export class LiveTrader {
     this.resets = s?.resets ?? [];
     this.allowed = new Set(s?.allowed ?? []);
     this.takeProfitOn = !!s?.takeProfitOn;
+    this.reentryOn = !!s?.reentryOn;
     await this.#refreshMoney();
     for (const t of await this.trades.find({ status: { $in: ['pending', ...ENGAGED] } }).toArray()) {
       // Achat pas encore envoyé au moment de l'arrêt : abandonné.
@@ -78,6 +82,7 @@ export class LiveTrader {
       this.feed?.watch(t.pool.pool);
       if (t.status === 'buying') this.#run(t, this.#confirmBuy(t));
       if (t.status === 'selling') this.#run(t, this.#sell(t, t.exitReason ?? 'reprise après un redémarrage'));
+      if (t.status === 'rebuying') this.#run(t, this.#confirmRebuy(t));
     }
     this.timer = setInterval(() => this.tick().catch((e) => log.warn(`Réel : contrôle en échec (${e.message})`)), this.C.tickSec * 1000);
     if (this.on) log.notice(`Trading RÉEL actif : capital ${this.money.capital.toFixed(4)} SOL, portefeuille ${this.wallet.address}`);
@@ -142,6 +147,16 @@ export class LiveTrader {
     return { on: this.takeProfitOn };
   }
 
+  // Rachat après une vente sur silence, activé ou coupé depuis l'interface. Coupé : une position hors marché est terminée.
+  async setReentry(on) {
+    if (!this.C.reentry) return { error: 'rachat absent de config/trading.json' };
+    this.reentryOn = !!on;
+    await this.settings.updateOne({ _id: 'state' }, { $set: { reentryOn: this.reentryOn } }, { upsert: true });
+    log.notice(`Réel : rachat après un faux signal ${this.reentryOn ? 'activé' : 'désactivé'}`);
+    await this.#send(`💶 <b>RÉEL</b> · rachat après une vente sur silence (${this.C.reentry.max} fois au plus) <b>${this.reentryOn ? 'activé' : 'désactivé'}</b> depuis l'interface.`);
+    return { on: this.reentryOn };
+  }
+
   // Plus aucun achat ; les positions ouvertes gardent leur règle de sortie.
   async disable(reason = null) {
     this.on = false;
@@ -163,6 +178,7 @@ export class LiveTrader {
     if (!t) return { error: 'position déjà terminée' };
     if (t.status === 'selling') return { ok: true, already: true };
     if (t.status === 'open') this.#run(t, this.#sell(t, reason));
+    else if (t.status === 'out' && !t.ending) { t.ending = true; t.exitReason = `${t.exitReason}, puis ${reason} (hors position)`; this.#run(t, this.#close(t)); }
     else if (t.status === 'pending' && !t.ordered) this.#run(t, this.#cancel(t, 'achat annulé à la demande'));
     else t.sellAsap = reason; // achat en route : vendu dès qu'il est confirmé
     return { ok: true };
@@ -406,9 +422,19 @@ export class LiveTrader {
       t.deadSlot = s.slot;
       if (t.status === 'pending' && !t.ordered) this.#run(t, this.#cancel(t, 'pool vidé avant l\'achat'));
       else if (t.status === 'open') this.#run(t, this.#sell(t, 'pool vidé par l\'usine (rug)'));
+      else if (t.status === 'out' && !t.ending) { t.ending = true; t.exitReason = `${t.exitReason}, pas de rachat (pool vidé ensuite)`; this.#run(t, this.#close(t)); }
       return;
     }
     if (!swap) return;
+    if (t.status === 'out') {
+      // La flotte reprend : rachat si assez d'échanges et si le pool a gardé son SOL (sinon c'est l'usine qui vend).
+      const R = this.C.reentry;
+      t.outSwaps = (t.outSwaps ?? 0) + 1;
+      if (!this.reentryOn || t.rebuyOrdered || t.outSwaps < R.swaps || s.sol < t.outPoolSol * R.minPoolRatio) return;
+      t.rebuyOrdered = true;
+      this.#run(t, this.#rebuy(t).catch(async (e) => { if (t.status === 'out') await this.#close(t); throw e; }));
+      return;
+    }
     if (t.status === 'pending') {
       if (t.ordered || !t.pool.program || now < new Date(t.buyFrom).getTime()) return;
       t.ordered = true;
@@ -488,6 +514,7 @@ export class LiveTrader {
     if (quiet < this.C.silenceMs) { this.#armSilence(t); return; }
     // Connexion figée : ce silence ne prouve rien, nouvel essai dans un instant (blindSellSec prend le relais si ça dure).
     if (!this.feed.alive()) { this.timers.set(t._id, setTimeout(() => this.#onSilence(t), 200)); return; }
+    t.silenceExit = true;
     this.#run(t, this.#sell(t, `plus d'échange depuis ${secs(quiet)}`));
   }
 
@@ -498,6 +525,12 @@ export class LiveTrader {
       if (t.status === 'pending' && !t.ordered && now > new Date(t.buyFrom).getTime() + 60_000) await this.#cancel(t, 'aucun échange au moment d\'acheter');
       // Vente interrompue par une erreur : reprise.
       if (t.status === 'selling' && !this.sellingNow.has(t._id)) this.#run(t, this.#sell(t, t.exitReason));
+      // Hors position : fin si le rachat est coupé, si la flotte ne reprend pas ou après la durée maximale.
+      if (t.status === 'out' && !t.rebuyOrdered && !t.ending && (!this.reentryOn || now - new Date(t.outAt).getTime() > this.C.reentry.waitSec * 1000 || now - new Date(t.openedAt).getTime() > this.C.maxHoldMin * 60_000)) {
+        t.ending = true;
+        t.exitReason = `${t.exitReason}, ${this.reentryOn ? 'pas de reprise de la flotte' : 'rachat désactivé'}`;
+        this.#run(t, this.#close(t));
+      }
       if (t.status !== 'open') continue;
       const s = this.feed.pools.get(t.pool.pool);
       if (t.lastPct != null) { (t.spark ??= []).push(Math.round(t.lastPct * 10) / 10); if (t.spark.length > 1800) t.spark.shift(); }
@@ -547,10 +580,68 @@ export class LiveTrader {
         if (attempt === 6) { log.warn(`Réel : vente de ${t._id} toujours pas passée après ${attempt} essais`); this.#run(t, this.#send(`🚨 <b>RÉEL · vente bloquée</b> <code>${esc(t._id)}</code> après ${attempt} essais. Le bot continue ; tu peux aussi vendre depuis ton portefeuille.`, t)); }
         if (attempt >= 6) await sleep(this.C.sellRetryMs * 2);
       }
-      if (!this.stopped) await this.#close(t); // sinon : reprise au redémarrage (statut « selling »)
+      if (!this.stopped && !(await this.#goOut(t))) await this.#close(t); // sinon : reprise au redémarrage (statut « selling »)
     } finally {
       this.sellingNow.delete(t._id);
     }
+  }
+
+  // Vente sur silence passée : la position attend hors marché un rachat possible (au lieu d'être terminée).
+  async #goOut(t) {
+    const R = this.C.reentry;
+    if (!R || !this.reentryOn || !t.silenceExit || (t.reentries ?? 0) >= R.max || t.deadSlot || t.sellAsap) return false;
+    const from = t.roundFrom ?? 0;
+    const rec = t.txs.slice(from).filter((x) => x.kind === 'sell' && x.done).at(-1);
+    const effect = rec ? await this.#effect(t, rec.signature).catch(() => null) : null;
+    const left = await this.#tokenBalance(t).catch(() => null);
+    if (!effect || effect.lamports <= 0 || (left ?? 0n) > BigInt(t.tokens || 0) / 100n) { log.info(`Réel : pas de mise hors position de ${t._id} (${!effect ? 'vente illisible' : effect.lamports <= 0 ? 'vente nulle' : 'jetons restants'})`); return false; }
+    const s = this.feed.pools.get(t.pool.pool);
+    const set = { status: 'out', outAt: new Date(), outSol: effect.lamports / 1e9, outPoolSol: s?.sol ?? 0, outSwaps: 0, tokensLeft: '0', silenceExit: false };
+    Object.assign(t, set, { rebuyOrdered: false });
+    await this.#set(t, set);
+    log.notice(`Réel : ${t._id} vendu sur silence, rachat possible si la flotte reprend (${(t.reentries ?? 0) + 1}/${R.max})`);
+    await this.#send(`💶 ⏸ <b>RÉEL · vendu sur silence</b> <code>${esc(t._id)}</code>
+${set.outSol.toFixed(4)} SOL récupérés · ${esc(t.exitReason)}
+Rachat si la flotte reprend et que le pool garde son SOL (${(t.reentries ?? 0) + 1}/${R.max}), sinon trade terminé dans ${Math.round(R.waitSec / 60)} min.`, t);
+    return true;
+  }
+
+  // Rachat avec la somme de la dernière vente sur silence (jamais plus que ce qu'il y a sur le portefeuille).
+  async #rebuy(t) {
+    const R = this.C.reentry;
+    const s = this.feed.pools.get(t.pool.pool);
+    const balance = await this.balance();
+    const spend = Math.min(t.outSol, balance - this.C.reserveSol);
+    if (t.status !== 'out') return null;
+    if (!s?.live || !this.feed.alive() || spend < this.C.minStakeSol / 2) { t.exitReason = `${t.exitReason}, rachat impossible (${!s?.live ? 'écoute coupée' : 'solde trop bas'})`; return this.#close(t); }
+    const price = priceOf(s.sqrt, t.decimals);
+    const expected = buyTokens(spend, price, s.sol) * 10 ** t.decimals;
+    const set = { status: 'rebuying', reentries: (t.reentries ?? 0) + 1, rebuySignalAt: new Date(), roundFrom: t.txs.length, rebuySol: spend };
+    Object.assign(t, set);
+    await this.#set(t, set);
+    try {
+      await this.#submit(t, 'rebuy', buyInstructions(this.wallet.address, t.pool, { lamports: Math.round(spend * 1e9), minOut: BigInt(Math.floor(expected * (1 - this.C.buySlippagePct / 100))), priorityLamports: this.C.buyPriorityLamports + t.reentries * 100 }), { preflight: true });
+    } catch (e) {
+      if (!t.txs.slice(t.roundFrom).length || (e.rpc && /simulation failed/i.test(e.message))) { t.exitReason = `${t.exitReason}, rachat refusé`; return this.#close(t); }
+      log.warn(`Réel : envoi du rachat en erreur, vérification en cours (${e.message})`);
+    }
+    return this.#confirmRebuy(t);
+  }
+
+  async #confirmRebuy(t) {
+    const rec = t.txs.slice(t.roundFrom ?? 0).find((x) => x.kind === 'rebuy');
+    const s = rec ? await this.#wait(rec) : { expired: true };
+    if (s.stopped) return null;
+    if (s.expired || s.err) { t.exitReason = `${t.exitReason}, rachat non passé`; return this.#close(t); }
+    const tokens = await this.#effect(t, rec.signature).then((e) => e.tokens).catch(() => this.#tokenBalance(t));
+    const buyMs = this.#landedMs(s.slot, t.rebuySignalAt);
+    // t.tokens reste la position de départ : repère des paliers ; tokensLeft = ce qu'on détient maintenant.
+    await this.#set(t, { status: 'open', tokensLeft: String(tokens ?? 0n), exitReason: null, rebuyOrdered: false });
+    if (t.deadSlot) this.#run(t, this.#sell(t, 'pool vidé pendant le rachat')); else if (t.sellAsap) this.#run(t, this.#sell(t, t.sellAsap)); else this.#armSilence(t);
+    log.notice(`Réel : rachat de ${t._id} (${t.reentries}/${this.C.reentry.max}), ${t.rebuySol.toFixed(4)} SOL${buyMs != null ? ` en ${secs(buyMs)}` : ''}`);
+    await this.#send(`💶 ▶️ <b>RÉEL · rachat (${t.reentries}/${this.C.reentry.max})</b> <code>${esc(t._id)}</code>
+<b>${t.rebuySol.toFixed(4)} SOL</b>${buyMs != null ? ` · passé en ${secs(buyMs)}` : ''} · la flotte a repris · <a href="https://solscan.io/tx/${rec.signature}">transaction</a>`, t);
+    return t;
   }
 
   // Le pool est-il vidé ? (lecture directe quand l'écoute est coupée)
@@ -579,7 +670,8 @@ export class LiveTrader {
     for (let i = 0; i < 200 && t.partial && !this.stopped; i++) await sleep(this.C.statusMs); // palier en route : son sort compte dans le résultat
     let lost = false;
     let list = await this.#retry(() => this.#statuses(t.txs, true));
-    const sale = list.find((x) => x.rec.kind === 'sell' && x.landed && !x.err);
+    // Vente du dernier tour (après le dernier rachat) : sinon les jetons rachetés seraient comptés vendus à tort.
+    const sale = list.find((x, i) => i >= (t.roundFrom ?? 0) && x.rec.kind === 'sell' && x.landed && !x.err);
     // Caution du compte de jetons récupérée (~0,002 SOL). Un reste n'est brûlé que si la vente est faite ou le pool vidé.
     try {
       const left = await this.#tokenBalance(t);
@@ -600,7 +692,7 @@ export class LiveTrader {
     const set = {
       status: 'closed', closedAt: new Date(), rug: lost, peakPct: t.peakPct ?? null, step: t.step ?? 0, sells: t.sells ?? [], pnlSol, pnlPct: pnlSol == null ? null : (pnlSol / t.stakeSol) * 100,
       sellSlot: slot, sellMs: this.#landedMs(slot, t.exitSignalAt), sellSlots: slot && t.exitSignalSlot ? slot - t.exitSignalSlot : null, deadSlot: t.deadSlot ?? null,
-      holdMin: t.openedAt ? (Date.now() - new Date(t.openedAt).getTime()) / 60000 : 0, attempts: t.txs.filter((x) => x.kind === 'sell').length,
+      holdMin: t.openedAt ? (Date.now() - new Date(t.openedAt).getTime()) / 60000 : 0, attempts: t.txs.filter((x) => x.kind === 'sell').length, reentries: t.reentries ?? 0, exitReason: t.exitReason ?? null,
     };
     await this.#set(t, set);
     const m = await this.#refreshMoney();
@@ -626,7 +718,7 @@ export class LiveTrader {
     const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
     return {
       days, on: this.on, wallet: this.wallet?.address ?? null, walletError: this.walletError, balance: this.wallet ? await this.balance().catch(() => null) : null,
-      money: await this.#refreshMoney(), config: this.C, takeProfitOn: this.takeProfitOn, allowed: [...this.allowed], open: [...this.open.values()], recent: docs.slice(0, 8), n: real.length, failedBuys: docs.length - real.length,
+      money: await this.#refreshMoney(), config: this.C, takeProfitOn: this.takeProfitOn, reentryOn: this.reentryOn, allowed: [...this.allowed], open: [...this.open.values()], recent: docs.slice(0, 8), n: real.length, failedBuys: docs.length - real.length,
       wins: real.filter((d) => d.pnlSol > 0).length, rugs: real.filter((d) => d.rug).length, pnl: docs.reduce((a, d) => a + (d.pnlSol ?? 0), 0), day: await this.#dayPnl(now),
       sellMs: real.map((d) => d.sellMs).filter((x) => x != null), buyMs: median(real.map((d) => d.buyMs).filter((x) => x != null)),
       compared: same.length, realAvg: avg(same.map((d) => d.pnlPct)), paperAvg: PAPER.map((v) => avg(same.map((d) => paper.get(`${v}:${d._id}`)))),
@@ -640,6 +732,7 @@ export function formatLive(s) {
     s.wallet ? `Portefeuille <code>${s.wallet}</code> · solde ${s.balance == null ? '?' : `${s.balance.toFixed(4)} SOL`}` : `❌ ${esc(s.walletError ?? 'SOLANA_PRIVATE_KEY absente sur Railway')}`,
     `Usines : ${[...s.config.factories, ...s.allowed].join(', ')} · ${s.config.maxOpen} position(s) au plus · perte maximale ${s.config.maxDailyLossSol} SOL sur 24 h (résultat 24 h : ${sol(s.day)})`,
     ...(s.config.takeProfitPct != null ? [`Vente automatique à ${pct(s.config.takeProfitPct)} : ${s.takeProfitOn ? '🟢 activée' : '⚪ désactivée'} (bouton dans l'interface)`] : []),
+    ...(s.config.reentry ? [`Rachat si la flotte reprend après une vente sur silence (${s.config.reentry.max} fois au plus) : ${s.reentryOn ? '🟢 activé' : '⚪ désactivé'} (bouton dans l'interface)`] : []),
     `${s.on ? '/reel_off pour arrêter les achats' : `/reel_on pour activer (/reel_on ${s.config.stakeSol} pour repartir d'un montant)`} · /reel_vendre pour tout vendre`,
   ].join('\n')];
   if (s.n) {
