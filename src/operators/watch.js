@@ -480,20 +480,25 @@ export class OperatorWatch {
     };
   }
 
-  // Retrouve la config d'une usine d'après son code (configs vues ou cycles en cours).
-  #findConfig(code) {
+  // Retrouve la config d'une usine d'après son code : configs vues, cycles en cours, puis historique des lancements
+  // (une usine silencieuse depuis le dernier redémarrage reste ainsi trouvable).
+  async #findConfig(code) {
     const want = String(code ?? '').trim().toLowerCase();
     if (!want) return { error: 'code manquant' };
     const all = new Set([...this.configs.keys(), ...[...this.active.values()].map((c) => c.config), ...this.followedConfigs]);
-    const found = [...all].filter((a) => OperatorWatch.code(a) === want || a.toLowerCase() === want);
-    if (!found.length) return { error: `aucune usine « ${want} » vue depuis le démarrage` };
+    let found = [...all].filter((a) => OperatorWatch.code(a) === want || a.toLowerCase() === want);
+    if (!found.length && /^[1-9a-z]+$/.test(want)) {
+      const seen = await this.launches.distinct('config', { config: { $regex: `^${want}`, $options: 'i' } });
+      found = seen.filter((a) => OperatorWatch.code(a) === want || a.toLowerCase() === want);
+    }
+    if (!found.length) return { error: `aucune usine « ${want} » connue` };
     if (found.length > 1) return { error: `code « ${want} » ambigu (${found.length} usines)` };
     return { config: found[0] };
   }
 
   // Active les alertes d'une usine pour ses prochains lancements (alerte 🏭, suivi ⏱️, coupure 🔴).
   async followFactory(code, now = Date.now()) {
-    const { config, error } = this.#findConfig(code);
+    const { config, error } = await this.#findConfig(code);
     if (error) return { error };
     const cycles = [...this.active.values()].filter((c) => c.config === config);
     const feeClaimer = this.configs.get(config)?.cfg?.feeClaimer ?? cycles[0]?.feeClaimer ?? null;
@@ -510,7 +515,7 @@ export class OperatorWatch {
 
   // Coupe les alertes d'une usine (ses cycles restent enregistrés en silence).
   async unfollowFactory(code) {
-    const { config, error } = this.#findConfig(code);
+    const { config, error } = await this.#findConfig(code);
     if (error) return { error };
     const feeClaimer = this.configs.get(config)?.cfg?.feeClaimer ?? [...this.active.values()].find((c) => c.config === config)?.feeClaimer ?? null;
     const was = this.isFollowed(config, feeClaimer);

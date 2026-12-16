@@ -169,6 +169,7 @@ scripts/
 ## Journal des modifications
 
 ### 2026-12-16
+- **/suivre_ et /oublier_ cherchent aussi dans l'historique** (`operator_launches`) : après un redémarrage, une usine sans lancement depuis (ex. 6pk2jkmj, silencieuse depuis 11:07) n'était plus trouvée (« aucune usine vue depuis le démarrage »). Test : 4 OK.
 - **2rzaqpgs retirée du réel** (demande de l'utilisateur, après une nouvelle perte de la mise) : le réel ne trade plus que 4tsnwymu et 6pk2jkmj ; 2rzaqpgs reste au papier (délai de 50 s). Constat avant ce retrait (silence-1s) : 54 % de trades négatifs sur les 100 derniers contre 37 % avant, et seulement 51 % des trades passent en positif après l'achat (68 % avant) ; peu de gains perdus en route (pic > +10 % puis fin négative : 3 %).
 - **Délai d'entrée par usine** (correction de l'utilisateur) : 50 s seulement pour 2rzaqpgs, 30 s pour les autres usines (`entryDelayByFactory`, papier et réel ; le délai réel de chaque trade papier est dans `rules.entryDelaySec`). **6pk2jkmj ajoutée au réel** (demande de l'utilisateur). Test : 7 OK.
 - **Entrée 50 s après la graduation** (au lieu de 30 s), papier (variantes silence actives) et réel, à la demande de l'utilisateur : plusieurs cycles de 2rzaqpgs ruggent tôt, après notre entrée et avant +44 s. L'utilisateur va aussi changer de portefeuille réel pour voir si l'usine réagit à notre présence. `silence-capital` (archivée) reste à 30 s.
