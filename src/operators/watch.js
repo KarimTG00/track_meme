@@ -722,8 +722,8 @@ export class OperatorWatch {
     if (c.migrationPrice) c.lastPrice = c.migrationPrice;
     log.notice(`Usines à tokens : graduation de ${c._id} après ${((new Date(c.migratedAt) - new Date(c.createdAt)) / 60000).toFixed(1)} min`);
     await this.launches.updateOne({ _id: c._id }, { $set: { graduated: true, migrationPrice: c.migrationPrice ?? null, poolSol: c.poolSol, maxPoolSol: c.maxPoolSol } });
-    // Réel : usines suivies seulement. Papier : aussi les usines non suivies citées dans une variante (sans message Telegram).
-    if (c.followed) this.live?.onGraduation(c).catch((e) => log.warn(`Réel : signal de graduation en échec (${e.message})`));
+    // Réel et papier : chacun filtre sur ses propres usines (live.factories, variantes), que les alertes de l'usine soient actives ou coupées (/oublier_).
+    this.live?.onGraduation(c).catch((e) => log.warn(`Réel : signal de graduation en échec (${e.message})`));
     await this.paper?.onSignal('graduation', c).catch((e) => log.warn(`Papier : signal de graduation en échec (${e.message})`));
     if (!c.followed || !this.telegram) return;
     const stats = await this.history(7, now, true, c.config);

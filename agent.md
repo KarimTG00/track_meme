@@ -169,6 +169,7 @@ scripts/
 ## Journal des modifications
 
 ### 2026-12-16
+- **Bug : le réel n'achetait pas 4tsnwymu** (HjKA…, gradué à 07:43, papier +56 %, aucun achat réel). Le signal de graduation n'était transmis au réel que pour les usines aux alertes actives (`c.followed`) ; les alertes de 4tsnwymu sont coupées depuis le 13/12 (`/oublier_`, gardé dans `operator_executors.__followed`). Correction : `watch.js` transmet toutes les graduations au réel, qui filtre lui-même sur `live.factories` (et les successeurs autorisés). Les alertes Telegram de l'usine restent coupées.
 - **Usine `2xfh2ymh` ajoutée** (demande de l'utilisateur) aux usines suivies (`config/operators.json`, config `2Xfh2YmhXVcT…`) et aux variantes papier silence-1s / 2s / 3s. **Pas au réel** (`live.factories` inchangé : 2rzaqpgs, 4tsnwymu), ni à silence-capital.
 
 ### 2026-12-15
