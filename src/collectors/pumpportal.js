@@ -17,17 +17,23 @@ export class PumpPortalStream extends EventEmitter {
     this.silenceTimer = null;
     this.connectTimer = null;
     this.reconnectTimer = null;
-    this.tradeKeys = new Set(); // tokens dont on reçoit les échanges (événement 'trade')
+    this.tradeKeys = new Map(); // token -> nombre d'abonnés (suivi des créateurs, trading pump.fun) ; échanges émis en 'trade'
   }
 
+  // Plusieurs modules peuvent suivre le même token : désabonnement seulement quand le dernier a fini.
   subscribeTrades(mints) {
     const keys = mints.filter((m) => !this.tradeKeys.has(m));
-    for (const m of keys) this.tradeKeys.add(m);
+    for (const m of mints) this.tradeKeys.set(m, (this.tradeKeys.get(m) ?? 0) + 1);
     if (keys.length) this.#send({ method: 'subscribeTokenTrade', keys });
   }
 
   unsubscribeTrades(mints) {
-    const keys = mints.filter((m) => this.tradeKeys.delete(m));
+    const keys = [];
+    for (const m of mints) {
+      const n = this.tradeKeys.get(m);
+      if (!n) continue;
+      if (n > 1) this.tradeKeys.set(m, n - 1); else { this.tradeKeys.delete(m); keys.push(m); }
+    }
     if (keys.length) this.#send({ method: 'unsubscribeTokenTrade', keys });
   }
 
@@ -69,7 +75,7 @@ export class PumpPortalStream extends EventEmitter {
       clearTimeout(this.connectTimer);
       this.attempt = 0;
       ws.send(JSON.stringify({ method: 'subscribeNewToken' }));
-      if (this.tradeKeys.size) ws.send(JSON.stringify({ method: 'subscribeTokenTrade', keys: [...this.tradeKeys] }));
+      if (this.tradeKeys.size) ws.send(JSON.stringify({ method: 'subscribeTokenTrade', keys: [...this.tradeKeys.keys()] }));
       if (this.disconnectedAt) {
         const s = Math.round((Date.now() - this.disconnectedAt.getTime()) / 1000);
         log.notice(`PumpPortal reconnecté après ${s} s de coupure`);

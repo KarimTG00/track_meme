@@ -61,16 +61,16 @@ export function findPda(seeds, program) {
 export const ataOf = (owner, mint, program) => findPda([unb58(owner), unb58(program), unb58(mint)], ATA);
 
 // --- Instructions ---
-const w = (key, signer = false) => ({ key, signer, writable: true });
-const r = (key, signer = false) => ({ key, signer, writable: false });
-const u64le = (n) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(n)); return b; };
+export const w = (key, signer = false) => ({ key, signer, writable: true });
+export const r = (key, signer = false) => ({ key, signer, writable: false });
+export const u64le = (n) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(n)); return b; };
 const u32le = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
-const budget = (units, lamports) => [
+export const budget = (units, lamports) => [
   { program: BUDGET, keys: [], data: Buffer.concat([Buffer.from([2]), u32le(units)]) },
   { program: BUDGET, keys: [], data: Buffer.concat([Buffer.from([3]), u64le(Math.floor((lamports * 1e6) / units))]) },
 ];
-const createAta = (owner, ata, mint, program) => ({ program: ATA, keys: [w(owner, true), w(ata), r(owner), r(mint), r(SYSTEM), r(program)], data: Buffer.from([1]) });
-const closeAccount = (owner, account, program) => ({ program, keys: [w(account), w(owner), r(owner, true)], data: Buffer.from([9]) });
+export const createAta = (owner, ata, mint, program) => ({ program: ATA, keys: [w(owner, true), w(ata), r(owner), r(mint), r(SYSTEM), r(program)], data: Buffer.from([1]) });
+export const closeAccount = (owner, account, program) => ({ program, keys: [w(account), w(owner), r(owner, true)], data: Buffer.from([9]) });
 
 // p : { pool, mint, tokenVault, solVault, program } ; le token est toujours le jeton A du pool, le SOL le jeton B.
 function swap(owner, p, input, output, amount, minOut) {

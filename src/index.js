@@ -12,6 +12,7 @@
 //           --no-operators (désactive l'observation des usines à tokens Meteora),
 //           --no-paper (désactive le paper trading sur les usines suivies),
 //           --no-live (empêche tout achat et toute vente réels),
+//           --no-pump (désactive le trading pump.fun des créateurs suivis),
 //           --no-web (désactive l'interface web du paper trading)
 import { config } from './config.js';
 import { log } from './lib/logger.js';
@@ -42,6 +43,7 @@ import { NarrativeFond } from './narratives/fond.js';
 import { OperatorWatch, operatorsConfig } from './operators/watch.js';
 import { PaperTrader, tradingConfig } from './operators/paper.js';
 import { LiveTrader } from './trading/live.js';
+import { PumpTrader } from './trading/pump-trader.js';
 import { WebServer } from './web/server.js';
 
 const DRY = process.argv.includes('--dry-run');
@@ -62,6 +64,7 @@ if (DRY) {
   await OutcomeTracker.ensureIndexes(db);
   await TokenStudy.ensureIndexes(db);
   await CreatorWatch.ensureIndexes(db);
+  await PumpTrader.ensureIndexes(db);
   await NarrativeRadar.ensureIndexes(db);
   await NarrativeLive.ensureIndexes(db);
   await NarrativeFond.ensureIndexes(db);
@@ -82,6 +85,7 @@ let tracker;
 let commands;
 let study;
 let creatorWatch;
+let pump;
 let radar;
 let live;
 let fond;
@@ -126,6 +130,13 @@ if (RUN_TOKENS) {
     tokens.stream.on('token', (msg) => creatorWatch.onToken(msg));
     tokens.stream.on('trade', (msg) => creatorWatch.onTrade(msg));
     creatorWatch.start();
+  }
+
+  // Trading pump.fun des mêmes créateurs (papier toujours, réel après /pump_on), alertes Telegram branchées plus bas.
+  if (!DRY && tradingConfig.pump?.enabled && !process.argv.includes('--no-pump')) {
+    pump = new PumpTrader(db, tokens.stream, { config: tradingConfig.pump, rpcUrl: process.env.HELIUS_API_KEY ? `https://mainnet.helius-rpc.com/?api-key=${process.env.HELIUS_API_KEY}` : null, secret: process.argv.includes('--no-live') ? null : process.env.SOLANA_PRIVATE_KEY });
+    tokens.stream.on('token', (msg) => pump.onToken(msg));
+    tokens.stream.on('trade', (msg) => pump.onTrade(msg));
   }
 
   // Radar de narratives : thèmes qui accélèrent dans les noms des nouveaux tokens. Alertes branchées sur Telegram plus bas.
@@ -215,7 +226,8 @@ if (RUN_TOKENS && RUN_NEWS && !DRY && !process.argv.includes('--no-match')) {
     if (operators) operators.telegram = telegram;
     if (paper) paper.telegram = telegram;
     if (real) real.telegram = telegram;
-    commands = new TelegramCommands(db, telegram, { radar, live, fond, operators, paper, real });
+    if (pump) pump.telegram = telegram;
+    commands = new TelegramCommands(db, telegram, { radar, live, fond, operators, paper, real, pump });
     await commands.start();
     log.info('Alertes et commandes Telegram actives (/recap, /narratives, /fond, /operateur, /help)');
   }
@@ -245,12 +257,13 @@ if (RUN_TOKENS && RUN_NEWS && !DRY && !process.argv.includes('--no-match')) {
 await operators?.start();
 await paper?.start();
 await real?.start();
+await pump?.start();
 // Interface web du paper trading (WEB_PASSWORD requis).
 const web = paper && !process.argv.includes('--no-web') ? new WebServer({ paper, real }) : null;
 if (web && !web.start()) web.server = null;
 
 {
-  const parts = [tokens && 'tokens', news && 'actus', analyzer && 'IA', matcher && 'matching', notifier && 'Telegram', tracker && 'suivi des résultats', study && 'étude de tous les tokens', creatorWatch && 'suivi des créateurs', radar && 'radar de narratives', fond && 'narratives de fond', live && 'suivi en temps réel des narratives', operators && 'usines à tokens Meteora', paper && 'paper trading', real?.on && 'trading RÉEL'].filter(Boolean);
+  const parts = [tokens && 'tokens', news && 'actus', analyzer && 'IA', matcher && 'matching', notifier && 'Telegram', tracker && 'suivi des résultats', study && 'étude de tous les tokens', creatorWatch && 'suivi des créateurs', pump && `trading pump.fun${pump.on ? ' (RÉEL)' : ' (papier)'}`, radar && 'radar de narratives', fond && 'narratives de fond', live && 'suivi en temps réel des narratives', operators && 'usines à tokens Meteora', paper && 'paper trading', real?.on && 'trading RÉEL'].filter(Boolean);
   log.notice(`track_meme démarré : ${parts.join(', ')}.` + (log.verbose ? '' : ' Seuls les problèmes et les alertes s\'affichent (--verbose ou LOG_LEVEL=info pour tout voir).'));
 }
 
@@ -269,6 +282,7 @@ async function shutdown(signal) {
   commands?.stop();
   study?.stop();
   await creatorWatch?.stop().catch(() => {});
+  await pump?.stop().catch(() => {});
   radar?.stop();
   live?.stop();
   operators?.stop();

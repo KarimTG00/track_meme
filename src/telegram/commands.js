@@ -10,6 +10,7 @@ import { formatFond } from '../narratives/fond.js';
 import { formatOperators, formatFactories, formatFollowed } from '../operators/watch.js';
 import { formatPaper } from '../operators/paper.js';
 import { formatLive } from '../trading/live.js';
+import { formatPump } from '../trading/pump-trader.js';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -78,6 +79,7 @@ const HELP = [
   '/suivies : toutes les usines suivies (activité 24 h / 7 j, paper trading), avec /oublier_code pour chacune',
   '/papier [jours] : paper trading sur les usines suivies (résultats par stratégie et par usine, positions en cours)',
   '/reel [jours] : trading RÉEL (solde, délai des ventes, comparaison avec le papier) · /reel_on [capital] active, /reel_off arrête les achats, /reel_vendre vend tout, /reel_usine_code autorise une nouvelle config de l\'usine',
+  '/pump [jours] : tokens pump.fun des créateurs suivis (achat à la création, vente à ×1,5 ou 10 s), papier et réel · /pump_on [mise] active le réel, /pump_off l\'arrête, /pump_vendre vend tout',
   '/usines : usines qui ont un cycle en cours maintenant ; /suivre_code pour recevoir ses alertes, /oublier_code pour les couper',
   '/help : cette aide',
 ].join('\n');
@@ -99,7 +101,7 @@ function splitBlocks(blocks) {
 }
 
 export class TelegramCommands {
-  constructor(db, telegram, { radar = null, live = null, fond = null, operators = null, paper = null, real = null } = {}) {
+  constructor(db, telegram, { radar = null, live = null, fond = null, operators = null, paper = null, real = null, pump = null } = {}) {
     this.tracking = db.collection('tracking');
     this.candidates = db.collection('candidates');
     this.radar = radar;
@@ -108,6 +110,7 @@ export class TelegramCommands {
     this.operators = operators;
     this.paper = paper;
     this.real = real;
+    this.pump = pump;
     this.telegram = telegram;
     this.stopped = false;
     this.offset = 0;
@@ -126,6 +129,7 @@ export class TelegramCommands {
       { command: 'suivies', description: 'Toutes les usines suivies' },
       { command: 'papier', description: 'Paper trading : résultats et positions en cours' },
       { command: 'reel', description: 'Trading réel : état, solde, délai des ventes' },
+      { command: 'pump', description: 'Tokens pump.fun des créateurs suivis : papier et réel' },
       { command: 'help', description: 'Aide' },
     ]).catch((e) => log.warn(`Telegram : menu des commandes non enregistré (${e.message})`));
     this.#loop();
@@ -225,6 +229,25 @@ export class TelegramCommands {
           for (const part of splitBlocks(formatLive(await this.real.summary(Math.min(60, Math.max(1, Number(arg) || 7)))))) await reply(part);
         } else {
           await reply('Commande inconnue : /reel, /reel_on, /reel_off, /reel_vendre ou /reel_usine_code.');
+        }
+      } else if (name === '/pump' || name.startsWith('/pump_')) {
+        this.stats.commands++;
+        const reply = (html) => this.telegram.sendMessage(html, { silent: true });
+        if (!this.pump) {
+          await reply('Trading pump.fun désactivé.');
+        } else if (name === '/pump_on') {
+          const r = await this.pump.enable(arg ? Number(String(arg).replace(',', '.')) : null);
+          await reply(r.error ? `❌ Pump réel non activé : ${r.error}.` : `🟢 <b>Pump RÉEL activé</b> : ${r.stake} SOL par token (mise fixe, gains non réinvestis), solde ${r.balance.toFixed(4)} SOL. Le prochain token des créateurs suivis sera acheté à sa création, achat et vente par Helius Sender + Jito. /pump_off pour arrêter.`);
+        } else if (name === '/pump_off') {
+          await this.pump.disable();
+          await reply(`⚪ <b>Pump réel arrêté</b> : plus aucun achat.${this.pump.open.size ? ' Les positions en cours gardent leur règle de sortie ; /pump_vendre pour les vendre maintenant.' : ''}`);
+        } else if (name === '/pump_vendre') {
+          const n = this.pump.sellAll();
+          await reply(n ? `Vente de ${n} position(s) lancée.` : 'Aucune position pump réelle à vendre.');
+        } else if (name === '/pump') {
+          await reply(formatPump(await this.pump.summary(Math.min(60, Math.max(1, Number(arg) || 1)))));
+        } else {
+          await reply('Commande inconnue : /pump, /pump_on, /pump_off ou /pump_vendre.');
         }
       } else if (name === '/suivies') {
         this.stats.commands++;

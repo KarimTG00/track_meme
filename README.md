@@ -242,6 +242,17 @@ Dans l'interface web, chaque position (papier ou réelle) a un bouton **Vendre**
 
 `/reel` : résultats, délai entre le signal et la vente, comparaison avec le papier 1 s / 2 s / 3 s sur les mêmes tokens. `/reel_off` : plus aucun achat. `/reel_vendre` : vendre maintenant. Réglages : section `live` de `config/trading.json` (mise, perte maximale sur 24 h, priorité des transactions). Option `--no-live`.
 
+### Tokens pump.fun d'un créateur (`src/trading/pump-trader.js`, section `pump` de `config/trading.json`)
+
+Pour chaque token créé par un créateur de la liste (`creators`, aujourd'hui hUd9Qq…) : alerte Telegram 🎯, trade papier, et trade réel si `/pump_on` a été envoyé.
+
+- Achat à la création, vente dès que le prix atteint ×1,5 le prix payé (`takeProfitX`), **ou après 10 s** (`maxHoldSec`) s'il n'y arrive pas.
+- Mise fixe (0,05 SOL par défaut), gains non réinvestis ; 3 positions au plus ; arrêt automatique après 0,15 SOL de perte sur 24 h.
+- Achat et vente envoyés par Helius Sender (tous les canaux, Jito compris) avec un pourboire de 0,001 SOL chacun : environ 0,0023 SOL de coût fixe par trade, déduit aussi du papier.
+- Le papier achète et vend au prix connu 0,5 s après le signal (`paperLatencyMs`), frais pump.fun compris.
+
+Commandes : `/pump [jours]` (bilan papier et réel), `/pump_on [mise]`, `/pump_off`, `/pump_vendre`. Option `--no-pump`.
+
 ### Interface web du paper trading (`web/`, `src/web/server.js`)
 
 Page React pour suivre les positions en direct (rafraîchie toutes les 2 s, mini-courbe avec objectif et stop), le résultat cumulé par stratégie, et l'historique filtrable (période, stratégie, usine). Un clic sur un trade ouvre sa courbe complète (valeur de la position en % de la mise, zone « pool final » après la graduation).
