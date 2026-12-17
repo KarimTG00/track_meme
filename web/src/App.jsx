@@ -148,22 +148,25 @@ function MaxOpen({ value, limit, onDone }) {
 
 function Pump() {
   const [days, setDays] = useState('1');
+  const [mode, setMode] = useState('all'); // papier et réel, papier seulement ou réel seulement
   const [data, setData] = useState(null);
   const [shown, setShown] = useState(PAGE);
   const [now, setNow] = useState(Date.now());
   const load = useCallback(() => api(`/api/pump?days=${days}`).then(setData).catch(() => {}), [days]);
   useEffect(() => { load(); const t = setInterval(load, 3000); return () => clearInterval(t); }, [load]);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
-  useEffect(() => setShown(PAGE), [days]);
+  useEffect(() => setShown(PAGE), [days, mode]);
   if (!data?.enabled) return null;
   const C = data.config;
-  const by = (mode) => data.trades.filter((t) => t.mode === mode);
+  const modes = PUMP_MODES.filter((m) => mode === 'all' || m.id === mode);
+  const by = (id) => data.trades.filter((t) => t.mode === id);
+  const trades = mode === 'all' ? data.trades : by(mode);
   const tile = (m) => {
     const list = by(m.id), done = list.filter((t) => !t.failedBuy), x = stats(list), tp = done.filter((t) => t.takeProfit).length;
     return <Tile key={m.id} label={<><i className="dot" style={{ background: m.color }} />{m.label}</>} value={<span className={x.pnl >= 0 ? 'pos' : 'neg'}>{sol(x.pnl, 4)}</span>}
       sub={list.length ? `${done.length} trade${done.length > 1 ? 's' : ''} · ${done.filter((t) => t.pnlSol > 0).length} gagnants (${done.length ? Math.round((100 * done.filter((t) => t.pnlSol > 0).length) / done.length) : 0} %) · ${tp} à ×${fr(C.takeProfitX)} · ${pct(x.stake ? (x.pnl / x.stake) * 100 : 0)} des mises${list.length > done.length ? ` · ${list.length - done.length} achat(s) raté(s)` : ''}` : 'aucun trade sur la période'} />;
   };
-  const series = PUMP_MODES.map((m) => {
+  const series = modes.map((m) => {
     const list = by(m.id).sort((a, b) => new Date(a.closedAt) - new Date(b.closedAt));
     let acc = 0;
     const points = list.length ? [{ x: new Date(list[0].createdAt ?? list[0].closedAt).getTime(), y: 0 }] : [];
@@ -171,18 +174,23 @@ function Pump() {
     return { name: m.label, color: m.color, step: true, points };
   }).filter((x) => x.points.length);
   const label = { pending: 'achat à venir', buying: 'achat envoyé', open: 'en position', selling: 'vente en cours' };
-  const rows = data.trades.slice(0, shown);
+  const rows = trades.slice(0, shown);
   return (
     <section className="card pump">
       <div className="history-head">
         <h2>Tokens pump.fun · {data.creators.map((c) => <code key={c} title={c}>{c.slice(0, 6)}…</code>)} <span className={data.real.on ? 'live' : 'muted'}>● réel {data.real.on ? `actif, ${data.real.stakeSol} SOL par token` : 'arrêté (/pump_on sur Telegram)'}</span></h2>
-        <div className="filters"><select value={days} onChange={(e) => setDays(e.target.value)} aria-label="Période du bilan pump">
-          <option value="1">24 h</option><option value="7">7 jours</option><option value="30">30 jours</option><option value="90">90 jours</option>
-        </select></div>
+        <div className="filters">
+          <select value={mode} onChange={(e) => setMode(e.target.value)} aria-label="Papier ou réel">
+            <option value="all">Papier et réel</option><option value="paper">Papier seulement</option><option value="real">Réel seulement</option>
+          </select>
+          <select value={days} onChange={(e) => setDays(e.target.value)} aria-label="Période du bilan pump">
+            <option value="1">24 h</option><option value="7">7 jours</option><option value="30">30 jours</option><option value="90">90 jours</option>
+          </select>
+        </div>
       </div>
       <p className="muted small rules">Achat à la création, vente dès que le prix atteint ×{fr(C.takeProfitX)} le prix payé ou après {fr(C.maxHoldSec)} s · mise fixe ({C.stakeSol} SOL en papier), gains non réinvestis · pourboires Sender + Jito ({fr(C.tipLamports / 1e9)} SOL par ordre) déduits, papier compris · papier : prix connu {fr(C.paperLatencyMs / 1000)} s après le signal</p>
       <div className="tiles small">
-        {PUMP_MODES.map(tile)}
+        {modes.map(tile)}
         <Tile label="Positions réelles en cours" value={data.open.length} sub={`${C.maxOpen} au plus · arrêt après ${C.maxDailyLossSol} SOL de perte sur 24 h`} />
       </div>
       <MaxOpen value={C.maxOpen} limit={C.maxOpenLimit} onDone={load} />
@@ -217,9 +225,9 @@ function Pump() {
           {!rows.length && <tr><td colSpan="8" className="muted">Aucun trade terminé sur cette période.</td></tr>}
         </tbody>
       </table></div>
-      {data.trades.length > 0 && <div className="more">
-        <span className="muted small">{rows.length} trade{rows.length > 1 ? 's' : ''} affiché{rows.length > 1 ? 's' : ''} sur {data.trades.length}</span>
-        {data.trades.length > shown && <button type="button" className="sell-btn" onClick={() => setShown((n) => n + PAGE)}>{`Voir ${PAGE} trades de plus`}</button>}
+      {trades.length > 0 && <div className="more">
+        <span className="muted small">{rows.length} trade{rows.length > 1 ? 's' : ''} affiché{rows.length > 1 ? 's' : ''} sur {trades.length}</span>
+        {trades.length > shown && <button type="button" className="sell-btn" onClick={() => setShown((n) => n + PAGE)}>{`Voir ${PAGE} trades de plus`}</button>}
       </div>}
     </section>
   );
