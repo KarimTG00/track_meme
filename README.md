@@ -253,6 +253,8 @@ Pour chaque token créé par un créateur de la liste (`creators`, aujourd'hui h
 
 Commandes : `/pump [jours]` (bilan papier et réel), `/pump_on [mise]`, `/pump_off`, `/pump_vendre`. Option `--no-pump`.
 
+Le même bilan est dans l'interface web (section « Tokens pump.fun »), avec un bouton pour vendre une position réelle en cours.
+
 ### Interface web du paper trading (`web/`, `src/web/server.js`)
 
 Page React pour suivre les positions en direct (rafraîchie toutes les 2 s, mini-courbe avec objectif et stop), le résultat cumulé par stratégie, et l'historique filtrable (période, stratégie, usine). Un clic sur un trade ouvre sa courbe complète (valeur de la position en % de la mise, zone « pool final » après la graduation).

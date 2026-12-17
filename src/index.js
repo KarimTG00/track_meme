@@ -259,7 +259,7 @@ await paper?.start();
 await real?.start();
 await pump?.start();
 // Interface web du paper trading (WEB_PASSWORD requis).
-const web = paper && !process.argv.includes('--no-web') ? new WebServer({ paper, real }) : null;
+const web = paper && !process.argv.includes('--no-web') ? new WebServer({ paper, real, pump }) : null;
 if (web && !web.start()) web.server = null;
 
 {

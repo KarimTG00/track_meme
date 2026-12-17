@@ -122,3 +122,6 @@ tbody tr:hover, tbody tr:focus { background: var(--surface-2); outline: none; }
 .mint { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; font-size: 13px; margin: -4px 0 14px; }
 .mint code { word-break: break-all; }
 .rules { margin: -8px 0 14px; }
+.pump .tiles, .pump .open-grid { margin-bottom: 12px; }
+.pump h2 code { font-size: 13px; }
+.pump tbody tr { cursor: default; }

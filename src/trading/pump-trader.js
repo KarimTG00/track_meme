@@ -112,6 +112,16 @@ export class PumpTrader {
     return list.length;
   }
 
+  // Vente d'une position réelle demandée dans l'interface (identifiant real:<mint>).
+  sellNow(id) {
+    const t = [...this.open.values()].find((x) => x._id === id);
+    if (!t) return { error: 'position déjà terminée' };
+    if (t.status === 'selling') return { ok: true, already: true };
+    if (t.status !== 'open') return { error: 'achat pas encore confirmé, réessayer dans un instant' };
+    this.#run(t, this.#sell(t, 'vente demandée dans l\'interface'));
+    return { ok: true };
+  }
+
   // --- Flux PumpPortal ---
   onToken(msg, now = Date.now()) {
     if (!this.C.enabled || !this.creators.has(msg.traderPublicKey) || this.tokens.has(msg.mint)) return;
@@ -139,10 +149,10 @@ export class PumpTrader {
     if (k.paper && !k.paper.done && !k.paper.exiting && target(k.paper.entryPrice)) {
       k.paper.exiting = true;
       k.paper.hitMs = now - k.paper.enteredAt;
-      setTimeout(() => this.#paperExit(msg.mint, `×${this.C.takeProfitX} atteint`).catch((e) => log.warn(`Pump papier : ${e.message}`)), this.C.paperLatencyMs);
+      setTimeout(() => this.#paperExit(msg.mint, `×${fr(this.C.takeProfitX)} atteint`).catch((e) => log.warn(`Pump papier : ${e.message}`)), this.C.paperLatencyMs);
     }
     const t = this.open.get(msg.mint);
-    if (t?.status === 'open' && target(t.entryPrice)) this.#run(t, this.#sell(t, `×${this.C.takeProfitX} atteint`));
+    if (t?.status === 'open' && target(t.entryPrice)) this.#run(t, this.#sell(t, `×${fr(this.C.takeProfitX)} atteint`));
   }
 
   #alert(k, real) {
@@ -249,7 +259,7 @@ export class PumpTrader {
     t.tokensBig = eff.tokens;
     t.holdTimer = setTimeout(() => { if (t.status === 'open') this.#run(t, this.#sell(t, `${this.C.maxHoldSec} s écoulées`)); }, this.C.maxHoldSec * 1000);
     // Objectif déjà dépassé pendant la confirmation de l'achat.
-    if (k?.state && spot(k.state) >= this.C.takeProfitX * t.entryPrice) this.#run(t, this.#sell(t, `×${this.C.takeProfitX} atteint`));
+    if (k?.state && spot(k.state) >= this.C.takeProfitX * t.entryPrice) this.#run(t, this.#sell(t, `×${fr(this.C.takeProfitX)} atteint`));
   }
 
   async #sell(t, reason) {

@@ -2,6 +2,7 @@
 // Actions possibles : vendre une position (POST /api/sell), papier ou réelle ; activer ou couper la vente automatique
 // du réel à son objectif (POST /api/takeprofit) et le rachat du réel après une vente sur silence (POST /api/reentry).
 // Protégée par mot de passe (WEB_PASSWORD, authentification HTTP Basic). Sans WEB_PASSWORD, le serveur ne démarre pas.
+// Bilan du trading pump.fun des créateurs suivis : GET /api/pump (papier et réel), vente d'une position réelle par /api/sell (kind pump).
 // Railway fournit PORT ; il faut générer un domaine public dans Railway (Settings → Networking) pour y accéder.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -38,10 +39,18 @@ const viewReal = (t) => ({
   sells: t.sells ?? [], realizedSol: (t.sells ?? []).reduce((a, x) => a + (x.sol ?? 0), 0), leftPct: Number(t.tokens) ? Math.round((Number(t.tokensLeft ?? t.tokens) / Number(t.tokens)) * 100) : 100, spark: (t.spark ?? []).slice(-150),
 });
 
+// Trade pump.fun (papier ou réel), champs utiles à l'interface.
+const viewPump = (t) => ({
+  id: t._id, mode: t.mode, mint: t.mint, status: t.status, stakeSol: t.stakeSol, createdAt: t.createdAt ?? null, openedAt: t.openedAt ?? null, closedAt: t.closedAt ?? null,
+  pnlSol: t.pnlSol ?? null, pnlPct: t.pnlPct ?? null, holdMs: t.holdMs ?? null, buyMs: t.buyMs ?? null, entryDelayMs: t.entryDelayMs ?? null, exitReason: t.exitReason ?? null,
+  takeProfit: !!t.takeProfit || /atteint/.test(t.exitReason ?? ''), failedBuy: !!t.failedBuy, sellFailed: !!t.sellFailed,
+});
+
 export class WebServer {
-  constructor({ paper, real = null, password = process.env.WEB_PASSWORD, port = Number(process.env.PORT) || 8080 } = {}) {
+  constructor({ paper, real = null, pump = null, password = process.env.WEB_PASSWORD, port = Number(process.env.PORT) || 8080 } = {}) {
     this.paper = paper;
     this.real = real;
+    this.pump = pump;
     this.password = password;
     this.port = port;
   }
@@ -84,7 +93,7 @@ export class WebServer {
     for await (const c of req) { raw += c; if (raw.length > 1000) return json(res, 413, { error: 'demande trop longue' }); }
     let body;
     try { body = JSON.parse(raw); } catch { return json(res, 400, { error: 'demande illisible' }); }
-    const target = body?.kind === 'real' ? this.real : body?.kind === 'paper' ? this.paper : null;
+    const target = body?.kind === 'real' ? this.real : body?.kind === 'paper' ? this.paper : body?.kind === 'pump' ? this.pump : null;
     if (!target || typeof body.id !== 'string') return json(res, 400, { error: 'position inconnue' });
     const r = await target.sellNow(body.id);
     return json(res, r.error ? 409 : 200, r);
@@ -103,6 +112,7 @@ export class WebServer {
   }
 
   async api(url, res) {
+    if (url.pathname === '/api/pump') return this.pumpApi(url, res);
     const p = this.paper;
     if (!p) return json(res, 503, { error: 'paper trading désactivé' });
     const days = Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 7));
@@ -138,6 +148,22 @@ export class WebServer {
       return t ? json(res, 200, view(t, true)) : json(res, 404, { error: 'position introuvable' });
     }
     return json(res, 404, { error: 'inconnu' });
+  }
+
+  // Trades pump.fun de la période (papier et réel) et positions réelles en cours.
+  async pumpApi(url, res) {
+    const q = this.pump;
+    if (!q) return json(res, 200, { enabled: false });
+    const days = Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 1));
+    const docs = await q.trades.find({ status: 'closed', closedAt: { $gte: new Date(Date.now() - days * 86400_000) } }, { projection: { txs: 0, p: 0 } }).sort({ closedAt: -1 }).limit(5000).toArray();
+    const C = q.C;
+    return json(res, 200, {
+      enabled: true, days, now: Date.now(), creators: [...q.creators],
+      config: { takeProfitX: C.takeProfitX, maxHoldSec: C.maxHoldSec, stakeSol: C.stakeSol, paperLatencyMs: C.paperLatencyMs, maxOpen: C.maxOpen, maxDailyLossSol: C.maxDailyLossSol, tipLamports: C.sender?.tipLamports ?? 0 },
+      real: { ready: !!q.wallet, on: q.on, stakeSol: q.stakeSol },
+      open: [...q.open.values()].map(viewPump),
+      trades: docs.filter((t) => !t.interrupted).map(viewPump),
+    });
   }
 
   async static(url, res) {

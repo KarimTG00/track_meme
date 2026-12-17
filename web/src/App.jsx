@@ -115,6 +115,88 @@ function Real({ real, now, onDone }) {
   );
 }
 
+// Tokens pump.fun des créateurs suivis : papier et réel côte à côte (mise fixe), positions réelles en cours, derniers trades.
+const PUMP_MODES = [{ id: 'paper', label: 'Papier', color: 'var(--series-1)' }, { id: 'real', label: 'Réel', color: 'var(--series-2)' }];
+const secs = (ms) => (ms == null ? '–' : `${(ms / 1000).toFixed(1).replace('.', ',')} s`);
+const fr = (x) => String(x).replace('.', ',');
+function Pump() {
+  const [days, setDays] = useState('1');
+  const [data, setData] = useState(null);
+  const [shown, setShown] = useState(PAGE);
+  const [now, setNow] = useState(Date.now());
+  const load = useCallback(() => api(`/api/pump?days=${days}`).then(setData).catch(() => {}), [days]);
+  useEffect(() => { load(); const t = setInterval(load, 3000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  useEffect(() => setShown(PAGE), [days]);
+  if (!data?.enabled) return null;
+  const C = data.config;
+  const by = (mode) => data.trades.filter((t) => t.mode === mode);
+  const tile = (m) => {
+    const list = by(m.id), done = list.filter((t) => !t.failedBuy), x = stats(list), tp = done.filter((t) => t.takeProfit).length;
+    return <Tile key={m.id} label={<><i className="dot" style={{ background: m.color }} />{m.label}</>} value={<span className={x.pnl >= 0 ? 'pos' : 'neg'}>{sol(x.pnl, 4)}</span>}
+      sub={list.length ? `${done.length} trade${done.length > 1 ? 's' : ''} · ${done.filter((t) => t.pnlSol > 0).length} gagnants (${done.length ? Math.round((100 * done.filter((t) => t.pnlSol > 0).length) / done.length) : 0} %) · ${tp} à ×${fr(C.takeProfitX)} · ${pct(x.stake ? (x.pnl / x.stake) * 100 : 0)} des mises${list.length > done.length ? ` · ${list.length - done.length} achat(s) raté(s)` : ''}` : 'aucun trade sur la période'} />;
+  };
+  const series = PUMP_MODES.map((m) => {
+    const list = by(m.id).sort((a, b) => new Date(a.closedAt) - new Date(b.closedAt));
+    let acc = 0;
+    const points = list.length ? [{ x: new Date(list[0].createdAt ?? list[0].closedAt).getTime(), y: 0 }] : [];
+    for (const t of list) { acc += t.pnlSol ?? 0; points.push({ x: new Date(t.closedAt).getTime(), y: acc, t }); }
+    return { name: m.label, color: m.color, step: true, points };
+  }).filter((x) => x.points.length);
+  const label = { pending: 'achat à venir', buying: 'achat envoyé', open: 'en position', selling: 'vente en cours' };
+  const rows = data.trades.slice(0, shown);
+  return (
+    <section className="card pump">
+      <div className="history-head">
+        <h2>Tokens pump.fun · {data.creators.map((c) => <code key={c} title={c}>{c.slice(0, 6)}…</code>)} <span className={data.real.on ? 'live' : 'muted'}>● réel {data.real.on ? `actif, ${data.real.stakeSol} SOL par token` : 'arrêté (/pump_on sur Telegram)'}</span></h2>
+        <div className="filters"><select value={days} onChange={(e) => setDays(e.target.value)} aria-label="Période du bilan pump">
+          <option value="1">24 h</option><option value="7">7 jours</option><option value="30">30 jours</option><option value="90">90 jours</option>
+        </select></div>
+      </div>
+      <p className="muted small rules">Achat à la création, vente dès que le prix atteint ×{fr(C.takeProfitX)} le prix payé ou après {fr(C.maxHoldSec)} s · mise fixe ({C.stakeSol} SOL en papier), gains non réinvestis · pourboires Sender + Jito ({fr(C.tipLamports / 1e9)} SOL par ordre) déduits, papier compris · papier : prix connu {fr(C.paperLatencyMs / 1000)} s après le signal</p>
+      <div className="tiles small">
+        {PUMP_MODES.map(tile)}
+        <Tile label="Positions réelles en cours" value={data.open.length} sub={`${C.maxOpen} au plus · arrêt après ${C.maxDailyLossSol} SOL de perte sur 24 h`} />
+      </div>
+      {data.open.length > 0 && <div className="open-grid">
+        {data.open.map((t) => (
+          <div key={t.id} className="position">
+            <div className="pos-head"><span className="strategy">{label[t.status] ?? t.status}{t.sellFailed ? ' · vente à refaire' : ''}</span><code>{short(t.mint)}</code></div>
+            <div className="pos-foot"><span>{t.stakeSol} SOL{t.buyMs != null ? ` · achat passé en ${secs(t.buyMs)}` : ''}</span><span>{t.openedAt ? secs(now - new Date(t.openedAt).getTime()) : ''}</span></div>
+            <SellButton t={t} kind="pump" onDone={load} />
+          </div>
+        ))}
+      </div>}
+      {series.length > 0 && <>
+        <h3>Résultat cumulé (SOL)</h3>
+        <LineChart series={series} height={200} endLabels={series.length <= 2} xFmt={(x) => dateTime(x)} yFmt={(y) => `${y >= 0 ? '+' : '−'}${Math.abs(y).toFixed(3)}`}
+          tooltip={(h) => <><div className="tt-title">{dateTime(h.x)}</div>{h.rows.map(({ s: x, p }) => <div key={x.name} className="tt-row"><i style={{ background: x.color }} />{x.name}<b>{sol(p.y, 4)}</b></div>)}</>} />
+        <div className="legend">{series.map((x) => <span key={x.name}><i style={{ background: x.color }} />{x.name}</span>)}</div>
+      </>}
+      <div className="table-wrap"><table>
+        <thead><tr><th>Vente</th><th>Token</th><th>Mode</th><th className="num">Résultat</th><th className="num">SOL</th><th className="num">Achat</th><th className="num">Gardé</th><th>Raison</th></tr></thead>
+        <tbody>
+          {rows.map((t) => <tr key={t.id}>
+            <td>{dateTime(t.closedAt)}</td>
+            <td><a href={`https://pump.fun/coin/${t.mint}`} target="_blank" rel="noreferrer"><code>{short(t.mint)}</code></a></td>
+            <td><i className="dot" style={{ background: t.mode === 'real' ? 'var(--series-2)' : 'var(--series-1)' }} />{t.mode === 'real' ? 'Réel' : 'Papier'}</td>
+            <td className="num"><Result v={t.pnlPct} /></td>
+            <td className="num">{sol(t.pnlSol)}</td>
+            <td className="num">{secs(t.mode === 'real' ? t.buyMs : t.entryDelayMs)}</td>
+            <td className="num">{secs(t.holdMs)}</td>
+            <td className="reason">{t.exitReason}</td>
+          </tr>)}
+          {!rows.length && <tr><td colSpan="8" className="muted">Aucun trade terminé sur cette période.</td></tr>}
+        </tbody>
+      </table></div>
+      {data.trades.length > 0 && <div className="more">
+        <span className="muted small">{rows.length} trade{rows.length > 1 ? 's' : ''} affiché{rows.length > 1 ? 's' : ''} sur {data.trades.length}</span>
+        {data.trades.length > shown && <button type="button" className="sell-btn" onClick={() => setShown((n) => n + PAGE)}>{`Voir ${PAGE} trades de plus`}</button>}
+      </div>}
+    </section>
+  );
+}
+
 // Résultat d'un trade : icône + signe + couleur d'état (jamais la couleur seule).
 function Result({ v, big }) {
   if (v == null) return <span className="muted">–</span>;
@@ -332,6 +414,7 @@ export default function App() {
       </header>
       <Summary trades={history} config={state?.config} open={open} />
       {state && <Real real={state.real} now={now} onDone={loadState} />}
+      <Pump />
       {state && <OpenPositions open={open} now={now} onSelect={setSelected} onDone={loadState} />}
       <Cumulative trades={history} variants={state?.config?.variants ?? []} />
       <History trades={history} rows={page.trades} more={page.more} loading={loading} onMore={() => setLimit((n) => n + PAGE)} onSelect={setSelected} filters={filters} setFilters={setFilters} factories={factories} variants={state?.config?.variants ?? []} />
