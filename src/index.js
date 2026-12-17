@@ -35,6 +35,7 @@ import { AlertNotifier } from './telegram/notifier.js';
 import { TelegramCommands } from './telegram/commands.js';
 import { OutcomeTracker } from './tracking/tracker.js';
 import { TokenStudy, studyConfig } from './study/token-study.js';
+import { CreatorWatch } from './study/creator-watch.js';
 import { NarrativeRadar, radarConfig } from './narratives/radar.js';
 import { NarrativeLive } from './narratives/live.js';
 import { NarrativeFond } from './narratives/fond.js';
@@ -60,6 +61,7 @@ if (DRY) {
   await MongoMatchingStore.ensureIndexes(db);
   await OutcomeTracker.ensureIndexes(db);
   await TokenStudy.ensureIndexes(db);
+  await CreatorWatch.ensureIndexes(db);
   await NarrativeRadar.ensureIndexes(db);
   await NarrativeLive.ensureIndexes(db);
   await NarrativeFond.ensureIndexes(db);
@@ -79,6 +81,7 @@ let notifier;
 let tracker;
 let commands;
 let study;
+let creatorWatch;
 let radar;
 let live;
 let fond;
@@ -115,6 +118,14 @@ if (RUN_TOKENS) {
     study = new TokenStudy(db, new MarketData());
     tokens.on('inserted', (doc) => study.enroll(doc));
     study.start();
+  }
+
+  // Suivi seconde par seconde des tokens de créateurs choisis (observation, aucun achat).
+  if (!DRY && studyConfig.creatorWatch?.enabled && studyConfig.creatorWatch.creators?.length && !process.argv.includes('--no-creator-watch')) {
+    creatorWatch = new CreatorWatch(db, tokens.stream, studyConfig.creatorWatch);
+    tokens.stream.on('token', (msg) => creatorWatch.onToken(msg));
+    tokens.stream.on('trade', (msg) => creatorWatch.onTrade(msg));
+    creatorWatch.start();
   }
 
   // Radar de narratives : thèmes qui accélèrent dans les noms des nouveaux tokens. Alertes branchées sur Telegram plus bas.
@@ -239,7 +250,7 @@ const web = paper && !process.argv.includes('--no-web') ? new WebServer({ paper,
 if (web && !web.start()) web.server = null;
 
 {
-  const parts = [tokens && 'tokens', news && 'actus', analyzer && 'IA', matcher && 'matching', notifier && 'Telegram', tracker && 'suivi des résultats', study && 'étude de tous les tokens', radar && 'radar de narratives', fond && 'narratives de fond', live && 'suivi en temps réel des narratives', operators && 'usines à tokens Meteora', paper && 'paper trading', real?.on && 'trading RÉEL'].filter(Boolean);
+  const parts = [tokens && 'tokens', news && 'actus', analyzer && 'IA', matcher && 'matching', notifier && 'Telegram', tracker && 'suivi des résultats', study && 'étude de tous les tokens', creatorWatch && 'suivi des créateurs', radar && 'radar de narratives', fond && 'narratives de fond', live && 'suivi en temps réel des narratives', operators && 'usines à tokens Meteora', paper && 'paper trading', real?.on && 'trading RÉEL'].filter(Boolean);
   log.notice(`track_meme démarré : ${parts.join(', ')}.` + (log.verbose ? '' : ' Seuls les problèmes et les alertes s\'affichent (--verbose ou LOG_LEVEL=info pour tout voir).'));
 }
 
@@ -257,6 +268,7 @@ async function shutdown(signal) {
   tracker?.stop();
   commands?.stop();
   study?.stop();
+  await creatorWatch?.stop().catch(() => {});
   radar?.stop();
   live?.stop();
   operators?.stop();

@@ -21,5 +21,13 @@
   "snapshotsMin": [1, 2, 3, 5, 10, 15, 30, 60, 180, 360, 1440],
   "holdersAtMin": [5, 30],
   "thresholds": [2, 5, 10, 100, 1000],
-  "retentionDays": 30
+  "retentionDays": 30,
+  "creatorWatch": {
+    "_comment": "Suivi seconde par seconde (chaque échange, via PumpPortal) des tokens de ces créateurs pendant watchMin minutes, observation seulement (collections creator_trades et creator_tokens). hUd9Qq… ajouté le 2026-12-17 à la demande de l'utilisateur : ~170 tokens/jour sans nom ni métadonnées, 19 % font ×5 en ~2 min puis retombent vers ×1.",
+    "enabled": true,
+    "creators": ["hUd9Qq3aD3zUnX8FGLryoso3vFNjfXC4yoWhpbJrsio"],
+    "watchMin": 10,
+    "maxWatched": 50,
+    "retentionDays": 14
+  }
 }

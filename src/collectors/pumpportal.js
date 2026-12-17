@@ -1,6 +1,7 @@
 // Flux temps réel des créations de tokens pump.fun via PumpPortal.
 // Une seule connexion, reconnexion automatique avec délai croissant, détection de silence.
 // Une connexion qui reste bloquée (ni ouverte ni fermée) est abandonnée après connectTimeoutMs.
+// Échanges d'un token (subscribeTrades) : sur la même connexion (demandé par PumpPortal), réabonnés après une reconnexion.
 import { EventEmitter } from 'node:events';
 import { config } from '../config.js';
 import { log } from '../lib/logger.js';
@@ -16,6 +17,22 @@ export class PumpPortalStream extends EventEmitter {
     this.silenceTimer = null;
     this.connectTimer = null;
     this.reconnectTimer = null;
+    this.tradeKeys = new Set(); // tokens dont on reçoit les échanges (événement 'trade')
+  }
+
+  subscribeTrades(mints) {
+    const keys = mints.filter((m) => !this.tradeKeys.has(m));
+    for (const m of keys) this.tradeKeys.add(m);
+    if (keys.length) this.#send({ method: 'subscribeTokenTrade', keys });
+  }
+
+  unsubscribeTrades(mints) {
+    const keys = mints.filter((m) => this.tradeKeys.delete(m));
+    if (keys.length) this.#send({ method: 'unsubscribeTokenTrade', keys });
+  }
+
+  #send(obj) {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(obj));
   }
 
   start() {
@@ -52,6 +69,7 @@ export class PumpPortalStream extends EventEmitter {
       clearTimeout(this.connectTimer);
       this.attempt = 0;
       ws.send(JSON.stringify({ method: 'subscribeNewToken' }));
+      if (this.tradeKeys.size) ws.send(JSON.stringify({ method: 'subscribeTokenTrade', keys: [...this.tradeKeys] }));
       if (this.disconnectedAt) {
         const s = Math.round((Date.now() - this.disconnectedAt.getTime()) / 1000);
         log.notice(`PumpPortal reconnecté après ${s} s de coupure`);
@@ -69,6 +87,7 @@ export class PumpPortalStream extends EventEmitter {
       let msg;
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (msg.mint && msg.txType === 'create') this.emit('token', msg);
+      else if (msg.mint && (msg.txType === 'buy' || msg.txType === 'sell')) this.emit('trade', msg);
     });
 
     ws.addEventListener('error', () => { /* suivi d'un close : on gère là-bas */ });
