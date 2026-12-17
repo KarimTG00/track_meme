@@ -125,3 +125,6 @@ tbody tr:hover, tbody tr:focus { background: var(--surface-2); outline: none; }
 .pump .tiles, .pump .open-grid { margin-bottom: 12px; }
 .pump h2 code { font-size: 13px; }
 .pump tbody tr { cursor: default; }
+.stepper { display: inline-flex; align-items: center; gap: 10px; }
+.stepper .sell-btn { min-width: 40px; font-size: 16px; }
+.stepper b { min-width: 1.5em; text-align: center; font-size: 16px; font-variant-numeric: tabular-nums; }

@@ -148,6 +148,7 @@ export class PumpTrader {
     this.fetch = fetchImpl;
     this.on = false;
     this.stakeSol = config.stakeSol;
+    this.maxOpen = config.maxOpen; // positions réelles simultanées, réglable dans l'interface
     this.tokens = new Map(); // mint -> { state, paper, real, alertId, timer }
     this.open = new Map(); // mint -> position réelle en cours
     this.blockhash = null;
@@ -166,6 +167,7 @@ export class PumpTrader {
     const s = await this.settings.findOne({ _id: 'state' });
     this.on = !!s?.on && !!this.wallet && !!this.senderUrl;
     this.stakeSol = s?.stakeSol ?? this.C.stakeSol;
+    this.maxOpen = s?.maxOpen ?? this.C.maxOpen;
     if (s?.on && !this.on) log.warn(`Pump réel : ${this.walletError ?? 'clé ou adresse Helius absente'}, achats réels impossibles`);
     for (const t of await this.trades.find({ mode: 'real', status: { $in: ['pending', ...ENGAGED] } }).toArray()) this.#run(t, this.#recover(t));
     this.feed?.open?.();
@@ -197,13 +199,29 @@ export class PumpTrader {
     if (stake != null && !(stake >= this.C.minStakeSol && stake <= this.C.maxStakeSol)) return { error: `la mise doit être entre ${this.C.minStakeSol} et ${this.C.maxStakeSol} SOL` };
     const mise = stake ?? this.stakeSol;
     const balance = await this.balance();
-    const need = mise * this.C.maxOpen + this.C.reserveSol;
-    if (balance < need) return { error: `solde insuffisant, ${balance.toFixed(4)} SOL pour ${this.C.maxOpen} position(s) de ${mise} SOL et ${this.C.reserveSol} SOL de réserve` };
+    const need = mise * this.maxOpen + this.C.reserveSol;
+    if (balance < need) return { error: `solde insuffisant, ${balance.toFixed(4)} SOL pour ${this.maxOpen} position(s) de ${mise} SOL et ${this.C.reserveSol} SOL de réserve` };
     await this.settings.updateOne({ _id: 'state' }, { $set: { on: true, stakeSol: mise, reason: null, at: new Date() } }, { upsert: true });
     this.on = true; this.stakeSol = mise;
     await this.#freshBlockhash(0).catch(() => {});
     log.notice(`Pump RÉEL activé : mise ${mise} SOL par token`);
     return { balance, stake: mise };
+  }
+
+  // Nombre de positions réelles simultanées, changé depuis l'interface ; appliqué au prochain token (les positions en cours restent).
+  async setMaxOpen(n) {
+    const limit = this.C.maxOpenLimit ?? 10;
+    if (!Number.isInteger(n) || n < 1 || n > limit) return { error: `entre 1 et ${limit} positions` };
+    if (this.on && this.wallet && n > this.maxOpen) {
+      const balance = await this.balance().catch(() => null);
+      const need = this.stakeSol * n + this.C.reserveSol;
+      if (balance != null && balance < need) return { error: `solde insuffisant : ${balance.toFixed(4)} SOL pour ${n} positions de ${this.stakeSol} SOL et ${this.C.reserveSol} SOL de réserve` };
+    }
+    this.maxOpen = n;
+    await this.settings.updateOne({ _id: 'state' }, { $set: { maxOpen: n } }, { upsert: true });
+    log.notice(`Pump réel : ${n} position(s) simultanée(s) au plus`);
+    await this.#say(`🎯 <b>PUMP RÉEL</b> · positions simultanées : <b>${n}</b> au plus (réglé depuis l'interface).`);
+    return { maxOpen: n };
   }
 
   async disable(reason = null) {
@@ -331,7 +349,7 @@ export class PumpTrader {
 
   // --- Réel ---
   #tryBuy(k, now) {
-    if (this.open.size >= this.C.maxOpen) return null;
+    if (this.open.size >= this.maxOpen) return null;
     const t = { _id: `real:${k.mint}`, mode: 'real', mint: k.mint, creator: k.creator, wallet: this.wallet.address, stakeSol: this.stakeSol, status: 'pending', createdAt: new Date(now), txs: [], alertMessageId: null };
     k.real = t;
     this.open.set(k.mint, t);
@@ -558,7 +576,7 @@ export class PumpTrader {
       const net = d.reduce((a, x) => a + (x.pnlSol ?? 0), 0);
       return { n: done.length, failed: d.length - done.length, wins: done.filter((x) => x.pnlSol > 0).length, tp: done.filter((x) => x.takeProfit || /atteint/.test(x.exitReason ?? '')).length, net, stake: d.reduce((a, x) => a + (x.stakeSol ?? 0), 0) };
     };
-    return { days, paper: sum('paper'), real: sum('real'), on: this.on, stake: this.stakeSol, open: this.open.size, config: this.C, creators: [...this.creators] };
+    return { days, paper: sum('paper'), real: sum('real'), on: this.on, stake: this.stakeSol, open: this.open.size, maxOpen: this.maxOpen, config: this.C, creators: [...this.creators] };
   }
 }
 
@@ -570,6 +588,6 @@ export function formatPump(s) {
     `🎯 <b>Pump · créateurs ${s.creators.map(short).join(', ')}</b> (${s.days} j)\nAchat à la création, vente à ×${fr(s.config.takeProfitX)} ou après ${fr(s.config.maxHoldSec)} s, mise fixe (gains non réinvestis).`,
     line('📝 Papier', s.paper),
     line('💶 Réel', s.real),
-    s.on ? `🟢 Réel actif : ${s.stake} SOL par token, ${s.open} position(s) en cours. /pump_off pour arrêter.` : '⚪ Réel arrêté. /pump_on [mise] pour l\'activer.',
+    s.on ? `🟢 Réel actif : ${s.stake} SOL par token, ${s.open} position(s) en cours sur ${s.maxOpen} au plus. /pump_off pour arrêter.` : '⚪ Réel arrêté. /pump_on [mise] pour l\'activer.',
   ].join('\n\n');
 }

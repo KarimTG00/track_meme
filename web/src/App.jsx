@@ -119,6 +119,33 @@ function Real({ real, now, onDone }) {
 const PUMP_MODES = [{ id: 'paper', label: 'Papier', color: 'var(--series-1)' }, { id: 'real', label: 'Réel', color: 'var(--series-2)' }];
 const secs = (ms) => (ms == null ? '–' : `${(ms / 1000).toFixed(1).replace('.', ',')} s`);
 const fr = (x) => String(x).replace('.', ',');
+// Nombre de positions pump réelles simultanées : − / +, appliqué tout de suite (au prochain token).
+function MaxOpen({ value, limit, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const set = async (n) => {
+    setBusy(true); setError(null);
+    try {
+      const r = await fetch('/api/pump/maxopen', { method: 'POST', headers: { 'content-type': 'application/json', 'x-track-meme': '1' }, body: JSON.stringify({ n }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error ?? `erreur ${r.status}`);
+      onDone?.();
+    } catch (err) { setError(err.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="takeprofit">
+      <span>Positions réelles simultanées au plus :</span>
+      <span className="stepper">
+        <button type="button" className="sell-btn" aria-label="Une position de moins" onClick={() => set(value - 1)} disabled={busy || value <= 1}>−</button>
+        <b aria-live="polite">{value}</b>
+        <button type="button" className="sell-btn" aria-label="Une position de plus" onClick={() => set(value + 1)} disabled={busy || value >= limit}>+</button>
+      </span>
+      <span className="muted small">appliqué au prochain token, de 1 à {limit}</span>
+      {error && <span className="neg small" role="alert">{error}</span>}
+    </div>
+  );
+}
+
 function Pump() {
   const [days, setDays] = useState('1');
   const [data, setData] = useState(null);
@@ -158,6 +185,7 @@ function Pump() {
         {PUMP_MODES.map(tile)}
         <Tile label="Positions réelles en cours" value={data.open.length} sub={`${C.maxOpen} au plus · arrêt après ${C.maxDailyLossSol} SOL de perte sur 24 h`} />
       </div>
+      <MaxOpen value={C.maxOpen} limit={C.maxOpenLimit} onDone={load} />
       {data.open.length > 0 && <div className="open-grid">
         {data.open.map((t) => (
           <div key={t.id} className="position">

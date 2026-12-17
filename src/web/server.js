@@ -2,7 +2,8 @@
 // Actions possibles : vendre une position (POST /api/sell), papier ou réelle ; activer ou couper la vente automatique
 // du réel à son objectif (POST /api/takeprofit) et le rachat du réel après une vente sur silence (POST /api/reentry).
 // Protégée par mot de passe (WEB_PASSWORD, authentification HTTP Basic). Sans WEB_PASSWORD, le serveur ne démarre pas.
-// Bilan du trading pump.fun des créateurs suivis : GET /api/pump (papier et réel), vente d'une position réelle par /api/sell (kind pump).
+// Bilan du trading pump.fun des créateurs suivis : GET /api/pump (papier et réel), vente d'une position réelle par /api/sell (kind pump),
+// nombre de positions réelles simultanées par POST /api/pump/maxopen.
 // Railway fournit PORT ; il faut générer un domaine public dans Railway (Settings → Networking) pour y accéder.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -81,6 +82,7 @@ export class WebServer {
     if (url.pathname === '/api/sell') return this.sell(req, res);
     if (url.pathname === '/api/takeprofit') return this.toggle(req, res, (on) => this.real.setTakeProfit(on));
     if (url.pathname === '/api/reentry') return this.toggle(req, res, (on) => this.real.setReentry(on));
+    if (url.pathname === '/api/pump/maxopen') return this.pumpMaxOpen(req, res);
     if (url.pathname.startsWith('/api/')) return this.api(url, res);
     return this.static(url, res);
   }
@@ -108,6 +110,18 @@ export class WebServer {
     try { body = JSON.parse(raw); } catch { return json(res, 400, { error: 'demande illisible' }); }
     if (!this.real || typeof body?.on !== 'boolean') return json(res, 400, { error: 'demande invalide' });
     const r = await apply(body.on);
+    return json(res, r.error ? 409 : 200, r);
+  }
+
+  // Nombre de positions pump réelles simultanées. Même protection que la vente : POST avec l'en-tête x-track-meme.
+  async pumpMaxOpen(req, res) {
+    if (req.method !== 'POST' || req.headers['x-track-meme'] !== '1') return json(res, 405, { error: 'demande refusée' });
+    let raw = '';
+    for await (const c of req) { raw += c; if (raw.length > 200) return json(res, 413, { error: 'demande trop longue' }); }
+    let body;
+    try { body = JSON.parse(raw); } catch { return json(res, 400, { error: 'demande illisible' }); }
+    if (!this.pump) return json(res, 400, { error: 'trading pump désactivé' });
+    const r = await this.pump.setMaxOpen(body?.n);
     return json(res, r.error ? 409 : 200, r);
   }
 
@@ -159,7 +173,7 @@ export class WebServer {
     const C = q.C;
     return json(res, 200, {
       enabled: true, days, now: Date.now(), creators: [...q.creators],
-      config: { takeProfitX: C.takeProfitX, maxHoldSec: C.maxHoldSec, stakeSol: C.stakeSol, paperLatencyMs: C.paperLatencyMs, maxOpen: C.maxOpen, maxDailyLossSol: C.maxDailyLossSol, tipLamports: C.sender?.tipLamports ?? 0 },
+      config: { takeProfitX: C.takeProfitX, maxHoldSec: C.maxHoldSec, stakeSol: C.stakeSol, paperLatencyMs: C.paperLatencyMs, maxOpen: q.maxOpen, maxOpenLimit: C.maxOpenLimit ?? 10, maxDailyLossSol: C.maxDailyLossSol, tipLamports: C.sender?.tipLamports ?? 0 },
       real: { ready: !!q.wallet, on: q.on, stakeSol: q.stakeSol },
       open: [...q.open.values()].map(viewPump),
       trades: docs.filter((t) => !t.interrupted).map(viewPump),
