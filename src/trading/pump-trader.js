@@ -31,8 +31,111 @@ export function stateOf(msg) {
 }
 const spot = (s) => Number(s.vSol) / Number(s.vTokens); // lamports par unité de jeton
 
+// Prix en direct : abonnement Helius au compte de la courbe de chaque token (commitment processed, le plus rapide).
+// PumpPortal n'envoie plus les échanges d'un token sans clé payante (constaté le 2026-12-17) ; la courbe donne en plus
+// l'état exact, achats passés par des intermédiaires compris. Connexion gardée ouverte en permanence (open()) : ouvrir
+// une connexion à chaque token coûterait jusqu'à une seconde, alors que l'objectif peut être atteint en 2 s.
+export class CurveFeed {
+  constructor({ url, WebSocketImpl = globalThis.WebSocket, onUpdate = () => {}, deadMs = 60_000 } = {}) {
+    this.url = url;
+    this.WebSocket = WebSocketImpl;
+    this.onUpdate = onUpdate; // (mint, { vSol, vTokens, complete }, maintenant)
+    this.deadMs = deadMs;
+    this.curves = new Map(); // compte de la courbe -> mint
+    this.pending = new Map(); // id de requête -> compte
+    this.subs = new Map(); // abonnement -> compte
+    this.reqId = 0;
+  }
+
+  open() { if (!this.ws && !this.reconnectTimer) this.#connect(); this.keep = true; }
+
+  watch(mint, curve = bondingCurveOf(mint)) {
+    if (this.curves.has(curve)) return;
+    this.curves.set(curve, mint);
+    if (this.ws?.readyState === 1) this.#subscribe(curve);
+    else if (!this.ws && !this.reconnectTimer) this.#connect();
+  }
+
+  unwatch(mint, curve = bondingCurveOf(mint)) {
+    if (!this.curves.delete(curve)) return;
+    for (const [sub, c] of this.subs) if (c === curve) { this.subs.delete(sub); this.#send('accountUnsubscribe', [sub]); }
+    if (!this.curves.size && !this.keep) this.stop();
+  }
+
+  stop() {
+    const ws = this.ws;
+    this.ws = null;
+    this.keep = false;
+    clearInterval(this.beat);
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.subs.clear(); this.pending.clear();
+    try { ws?.close(); } catch { /* déjà fermée */ }
+  }
+
+  #send(method, params) {
+    if (this.ws?.readyState !== 1) return null;
+    const id = ++this.reqId;
+    this.ws.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+    return id;
+  }
+
+  #subscribe(curve) {
+    const id = this.#send('accountSubscribe', [curve, { encoding: 'base64', commitment: 'processed' }]);
+    if (id) this.pending.set(id, curve);
+  }
+
+  #connect() {
+    this.reconnectTimer = null;
+    const ws = new this.WebSocket(this.url);
+    this.ws = ws;
+    this.lastAt = Date.now();
+    clearInterval(this.beat);
+    // Connexion figée (plus rien reçu alors que des tokens sont suivis) : reconnexion.
+    this.beat = setInterval(() => { if (this.curves.size && Date.now() - this.lastAt > this.deadMs) this.#retry(ws); }, 5000);
+    ws.addEventListener('open', () => { if (this.ws === ws) for (const c of this.curves.keys()) this.#subscribe(c); });
+    ws.addEventListener('message', (ev) => { if (this.ws === ws) this.#message(ev.data); });
+    ws.addEventListener('close', () => this.#retry(ws));
+    ws.addEventListener('error', () => { /* suivi d'un close */ });
+  }
+
+  #retry(ws) {
+    if (this.ws !== ws) return;
+    this.ws = null;
+    clearInterval(this.beat);
+    this.subs.clear(); this.pending.clear();
+    try { ws.close(); } catch { /* déjà fermée */ }
+    if (!this.curves.size && !this.keep) return;
+    this.attempt = (this.attempt ?? 0) + 1;
+    const delay = Math.min(30_000, 500 * 2 ** (this.attempt - 1));
+    if (this.curves.size && (this.attempt === 1 || this.attempt % 5 === 0)) log.warn(`Pump : écoute des courbes coupée, reconnexion dans ${delay / 1000} s`);
+    this.reconnectTimer = setTimeout(() => this.#connect(), delay);
+  }
+
+  #message(data) {
+    let msg;
+    try { msg = JSON.parse(data); } catch { return; }
+    this.lastAt = Date.now();
+    if (msg.id != null) {
+      const curve = this.pending.get(msg.id);
+      this.pending.delete(msg.id);
+      if (curve && msg.error) log.warn(`Pump : écoute de la courbe ${curve} refusée (${msg.error.message})`);
+      else if (curve && this.curves.has(curve)) { this.subs.set(msg.result, curve); this.attempt = 0; }
+      else if (curve && msg.result != null) this.#send('accountUnsubscribe', [msg.result]);
+      return;
+    }
+    if (msg.method !== 'accountNotification') return;
+    const curve = this.subs.get(msg.params.subscription);
+    const mint = this.curves.get(curve);
+    const value = msg.params.result?.value;
+    if (!mint || !value) return;
+    const c = decodeCurve(Buffer.from(value.data[0], 'base64'));
+    this.onUpdate(mint, { vSol: c.vSol, vTokens: c.vTokens, complete: c.complete }, Date.now());
+  }
+}
+
 export class PumpTrader {
-  constructor(db, stream, { telegram = null, config, rpcUrl = null, secret = process.env.SOLANA_PRIVATE_KEY, fetchImpl = fetch } = {}) {
+  constructor(db, stream, { telegram = null, config, rpcUrl = null, secret = process.env.SOLANA_PRIVATE_KEY, fetchImpl = fetch, feed = null } = {}) {
     this.trades = db.collection('pump_trades');
     this.settings = db.collection('pump_settings');
     this.stream = stream;
@@ -51,6 +154,8 @@ export class PumpTrader {
     this.senderAt = 0;
     this.stats = { tokens: 0, paper: 0, real: 0, skipped: 0 };
     try { this.wallet = secret ? loadWallet(secret) : null; } catch (e) { this.wallet = null; this.walletError = e.message; }
+    this.feed = feed ?? (rpcUrl ? new CurveFeed({ url: rpcUrl.replace(/^https:/, 'wss:') }) : null);
+    if (this.feed) this.feed.onUpdate = (mint, state, now) => this.#onState(mint, state, now);
   }
 
   static async ensureIndexes(db) {
@@ -63,6 +168,7 @@ export class PumpTrader {
     this.stakeSol = s?.stakeSol ?? this.C.stakeSol;
     if (s?.on && !this.on) log.warn(`Pump réel : ${this.walletError ?? 'clé ou adresse Helius absente'}, achats réels impossibles`);
     for (const t of await this.trades.find({ mode: 'real', status: { $in: ['pending', ...ENGAGED] } }).toArray()) this.#run(t, this.#recover(t));
+    this.feed?.open?.();
     this.timer = setInterval(() => this.#tick().catch((e) => log.info(`Pump : contrôle en échec (${e.message})`)), 5000);
     if (this.on) log.notice(`Pump RÉEL actif : mise ${this.stakeSol} SOL par token, créateurs ${[...this.creators].map(short).join(', ')}`);
   }
@@ -70,6 +176,7 @@ export class PumpTrader {
   async stop() {
     this.stopped = true;
     clearInterval(this.timer);
+    this.feed?.stop();
     for (const [mint, k] of this.tokens) {
       clearTimeout(k.timer);
       // Papier en cours : terminé au dernier prix connu (les positions réelles reprennent au redémarrage).
@@ -131,20 +238,26 @@ export class PumpTrader {
     const k = { mint: msg.mint, creator: msg.traderPublicKey, at: now, state, state0: state, lastAt: now, paper: null, real: null, alertId: null };
     this.tokens.set(msg.mint, k);
     this.stats.tokens++;
-    this.stream.subscribeTrades([msg.mint]);
+    this.feed?.watch(msg.mint);
     const real = this.on && this.wallet ? this.#tryBuy(k, now) : null;
     // Alerte en parallèle de l'achat (Telegram limite à un message par seconde).
     this.#alert(k, real);
     // Papier : achat au prix connu après la latence d'un vrai ordre.
-    k.timer = setTimeout(() => this.#paperEnter(msg.mint), this.C.paperLatencyMs);
+    k.timer = setTimeout(() => this.#paperEnter(msg.mint).catch((e) => log.warn(`Pump papier : ${e.message}`)), this.C.paperLatencyMs);
   }
 
+  // Échange PumpPortal (reçu seulement avec une clé PumpPortal) : même traitement qu'un changement de la courbe.
   onTrade(msg, now = Date.now()) {
-    const k = this.tokens.get(msg.mint);
-    if (!k) return;
     const s = stateOf(msg);
-    if (!s) return;
-    k.state = s; k.lastAt = now;
+    if (s) this.#onState(msg.mint, s, now);
+  }
+
+  // Nouvel état de la courbe : objectif atteint ?
+  #onState(mint, s, now = Date.now()) {
+    const k = this.tokens.get(mint);
+    if (!k) return;
+    k.state = s; k.lastAt = now; k.updates = (k.updates ?? 0) + 1;
+    const msg = { mint };
     const target = (entry) => spot(s) >= this.C.takeProfitX * entry;
     if (k.paper && !k.paper.done && !k.paper.exiting && target(k.paper.entryPrice)) {
       k.paper.exiting = true;
@@ -168,17 +281,21 @@ export class PumpTrader {
     if (!k || (k.paper && !k.paper.done) || this.open.has(mint)) return;
     clearTimeout(k.timer);
     this.tokens.delete(mint);
-    this.stream.unsubscribeTrades([mint]);
+    this.feed?.unwatch(mint);
   }
 
   // --- Papier ---
-  #paperEnter(mint) {
+  // Prix réel au moment où un vrai achat passerait : courbe lue sur la chaîne (sinon dernier état reçu).
+  async #paperEnter(mint) {
     const k = this.tokens.get(mint);
     if (!k || k.paper) return;
+    const r = this.url ? await this.#rpc('getAccountInfo', [bondingCurveOf(mint), { encoding: 'base64', commitment: 'processed' }], 2000).catch(() => null) : null;
+    if (r?.value && k.lastAt <= k.at) { const c = decodeCurve(Buffer.from(r.value.data[0], 'base64')); k.state = { vSol: c.vSol, vTokens: c.vTokens }; }
+    k.entryX = Number(k.state.vSol) / Number(k.state0.vSol) * (Number(k.state0.vTokens) / Number(k.state.vTokens)); // prix d'entrée / prix de départ
     const lamports = BigInt(Math.round(this.C.stakeSol * 1e9));
     const tokens = quoteBuy(k.state, lamports);
     if (tokens <= 0n) return this.#release(mint);
-    k.paper = { enteredAt: Date.now(), entryState: k.state, tokens, entryPrice: Number(lamports) / Number(tokens) };
+    k.paper = { enteredAt: Date.now(), entryState: k.state, tokens, entryPrice: Number(lamports) / Number(tokens), entryX: k.entryX };
     k.timer = setTimeout(() => {
       if (k.paper.exiting) return;
       k.paper.exiting = true;
@@ -198,8 +315,8 @@ export class PumpTrader {
     const doc = {
       _id: `paper:${mint}`, mode: 'paper', mint, creator: k.creator, stakeSol: this.C.stakeSol, status: 'closed',
       createdAt: new Date(k.at), openedAt: new Date(p.enteredAt), closedAt: new Date(), entryDelayMs: p.enteredAt - k.at,
-      holdMs: Date.now() - p.enteredAt, hitMs: p.hitMs ?? null, exitReason: reason, takeProfit: p.hitMs != null,
-      maxX: null, valueSol: value, costsSol: costs, pnlSol, pnlPct: (pnlSol / this.C.stakeSol) * 100, interrupted: stopping || undefined,
+      holdMs: Date.now() - p.enteredAt, hitMs: p.hitMs ?? null, entryX: p.entryX ?? null, exitX: spot(k.state) / spot(k.state0), updates: k.updates ?? 0, exitReason: reason, takeProfit: p.hitMs != null,
+      valueSol: value, costsSol: costs, pnlSol, pnlPct: (pnlSol / this.C.stakeSol) * 100, interrupted: stopping || undefined,
     };
     this.stats.paper++;
     this.#release(mint);

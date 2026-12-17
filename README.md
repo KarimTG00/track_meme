@@ -249,7 +249,8 @@ Pour chaque token créé par un créateur de la liste (`creators`, aujourd'hui h
 - Achat à la création, vente dès que le prix atteint ×1,5 le prix payé (`takeProfitX`), **ou après 10 s** (`maxHoldSec`) s'il n'y arrive pas.
 - Mise fixe (0,05 SOL par défaut), gains non réinvestis ; 3 positions au plus ; arrêt automatique après 0,15 SOL de perte sur 24 h.
 - Achat et vente envoyés par Helius Sender (tous les canaux, Jito compris) avec un pourboire de 0,001 SOL chacun : environ 0,0023 SOL de coût fixe par trade, déduit aussi du papier.
-- Le papier achète et vend au prix connu 0,5 s après le signal (`paperLatencyMs`), frais pump.fun compris.
+- Le prix vient directement de la chaîne (abonnement Helius au compte de la courbe du token) : PumpPortal ne donne plus les échanges sans clé payante.
+- Le papier achète au prix lu sur la chaîne 0,5 s après la création et vend 0,5 s après le signal (`paperLatencyMs`), frais pump.fun compris.
 
 Commandes : `/pump [jours]` (bilan papier et réel), `/pump_on [mise]`, `/pump_off`, `/pump_vendre`. Option `--no-pump`.
 
