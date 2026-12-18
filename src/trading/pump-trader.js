@@ -8,6 +8,7 @@
 // Achat et vente envoyés par Helius Sender (tous ses canaux, Jito compris, pourboire inclus) et par le nœud normal.
 // Sécurité : un seul achat par token (identifiant unique en base), positions simultanées plafonnées,
 // arrêt automatique après maxDailyLossSol de perte sur 24 h, positions reprises après un redémarrage.
+import { checkHelius, heliusOk } from '../lib/helius-quota.js';
 import { log } from '../lib/logger.js';
 import { loadWallet, signTransaction, ataOf, tipInstruction, SENDER_TIP_ACCOUNTS, TOKEN, TOKEN_2022 } from './solana.js';
 import { bondingCurveOf, decodeCurve, quoteBuy, quoteSell, pumpBuyInstructions, pumpSellInstructions } from './pump.js';
@@ -309,6 +310,8 @@ export class PumpTrader {
     if (!k || k.paper) return;
     const r = this.url ? await this.#rpc('getAccountInfo', [bondingCurveOf(mint), { encoding: 'base64', commitment: 'processed' }], 2000).catch(() => null) : null;
     if (r?.value && k.lastAt <= k.at) { const c = decodeCurve(Buffer.from(r.value.data[0], 'base64')); k.state = { vSol: c.vSol, vTokens: c.vTokens }; }
+    // Ni courbe lue ni état reçu : le prix est inconnu, un trade papier serait faux (quota Helius épuisé, coupure).
+    if (this.url && !r?.value && !k.updates) { this.stats.noPrice = (this.stats.noPrice ?? 0) + 1; return this.#release(mint); }
     k.entryX = Number(k.state.vSol) / Number(k.state0.vSol) * (Number(k.state0.vTokens) / Number(k.state.vTokens)); // prix d'entrée / prix de départ
     const lamports = BigInt(Math.round(this.C.stakeSol * 1e9));
     const tokens = quoteBuy(k.state, lamports);
@@ -327,6 +330,13 @@ export class PumpTrader {
     const p = k.paper;
     p.done = true;
     clearTimeout(k.timer);
+    // Prix de sortie relu sur la chaîne (le flux de la courbe peut être coupé).
+    let fresh = false;
+    if (this.url && !stopping) {
+      const r = await this.#rpc('getAccountInfo', [bondingCurveOf(mint), { encoding: 'base64', commitment: 'processed' }], 2000).catch(() => null);
+      if (r?.value) { const c = decodeCurve(Buffer.from(r.value.data[0], 'base64')); if (!c.complete) { k.state = { vSol: c.vSol, vTokens: c.vTokens }; fresh = true; } }
+    }
+    const blind = this.url && !fresh && !k.updates;
     const value = Number(quoteSell(k.state, p.tokens)) / 1e9;
     const costs = this.#txCostSol();
     const pnlSol = value - this.C.stakeSol - costs;
@@ -334,7 +344,7 @@ export class PumpTrader {
       _id: `paper:${mint}`, mode: 'paper', mint, creator: k.creator, stakeSol: this.C.stakeSol, status: 'closed',
       createdAt: new Date(k.at), openedAt: new Date(p.enteredAt), closedAt: new Date(), entryDelayMs: p.enteredAt - k.at,
       holdMs: Date.now() - p.enteredAt, hitMs: p.hitMs ?? null, entryX: p.entryX ?? null, exitX: spot(k.state) / spot(k.state0), updates: k.updates ?? 0, exitReason: reason, takeProfit: p.hitMs != null,
-      valueSol: value, costsSol: costs, pnlSol, pnlPct: (pnlSol / this.C.stakeSol) * 100, interrupted: stopping || undefined,
+      valueSol: value, costsSol: costs, pnlSol, pnlPct: (pnlSol / this.C.stakeSol) * 100, interrupted: stopping || blind || undefined, noPrice: blind || undefined,
     };
     this.stats.paper++;
     this.#release(mint);
@@ -471,9 +481,12 @@ export class PumpTrader {
   // --- Réseau ---
   async #rpc(method, params, timeoutMs = 4000, url = this.url) {
     const r = await this.fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(timeoutMs) });
-    const j = await r.json().catch(() => null);
-    if (!j) throw new Error(`${method} : réponse ${r.status}`);
+    const text = await r.text().catch(() => '');
+    let j = null;
+    try { j = JSON.parse(text); } catch { /* pas du JSON */ }
+    if (!j) { checkHelius(r.status, text); throw new Error(`${method} : réponse ${r.status}`); }
     if (j.error) throw new Error(`${method} : ${j.error.message}`);
+    if (url === this.url) heliusOk();
     return j.result;
   }
 

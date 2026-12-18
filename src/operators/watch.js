@@ -9,6 +9,7 @@
 // Suivi : relevé on-chain toutes les follow.pollSec (pool DBC pendant la courbe, pool final DAMM v2 après la graduation),
 // message en réponse à l'alerte toutes les follow.messageEveryMin. Chaque cycle est enregistré (operator_launches)
 // pour mesurer quand l'opérateur coupe. Le bot alerte seulement : il n'achète rien.
+import { checkHelius, heliusOk, heliusExhausted } from '../lib/helius-quota.js';
 import { readFileSync } from 'node:fs';
 import { log } from '../lib/logger.js';
 import { traceBack } from './trail.js';
@@ -153,12 +154,16 @@ export class OperatorWatch {
       try {
         this.stats.rpc++;
         const r = await this.fetch(this.rpcUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(15_000) });
-        if (r.status === 429 || r.status >= 500) { await sleep(800 * a); continue; }
+        if (r.status === 429 || r.status >= 500) {
+          if (checkHelius(r.status, await r.text().catch(() => ''))) throw new Error('quota Helius épuisé');
+          await sleep(800 * a); continue;
+        }
         const j = await r.json();
         if (j.error) throw new Error(j.error.message);
+        heliusOk();
         return j.result;
       } catch (err) {
-        if (a === 4) throw err;
+        if (a === 4 || heliusExhausted()) throw err;
         await sleep(800 * a);
       }
     }

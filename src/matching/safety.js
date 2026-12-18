@@ -1,4 +1,5 @@
 // Vérifications de sécurité d'un token : RugCheck, concentration des holders (Helius), créateur.
+import { checkHelius } from '../lib/helius-quota.js';
 import { log } from '../lib/logger.js';
 import { matchingConfig } from './token-search.js';
 
@@ -18,7 +19,7 @@ export class SafetyChecker {
 
   async #json(url, init) {
     const res = await this.fetch(url, { ...init, signal: AbortSignal.timeout(10_000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) { checkHelius(res.status, await res.text().catch(() => '')); throw new Error(`HTTP ${res.status}`); }
     return res.json();
   }
 

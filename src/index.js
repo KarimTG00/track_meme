@@ -32,6 +32,7 @@ import { SafetyChecker } from './matching/safety.js';
 import { CandidateVerifier } from './matching/verifier.js';
 import { matchingConfig } from './matching/token-search.js';
 import { TelegramClient } from './telegram/client.js';
+import { onHeliusQuota } from './lib/helius-quota.js';
 import { AlertNotifier } from './telegram/notifier.js';
 import { TelegramCommands } from './telegram/commands.js';
 import { OutcomeTracker } from './tracking/tracker.js';
@@ -227,6 +228,7 @@ if (RUN_TOKENS && RUN_NEWS && !DRY && !process.argv.includes('--no-match')) {
     if (paper) paper.telegram = telegram;
     if (real) real.telegram = telegram;
     if (pump) pump.telegram = telegram;
+    onHeliusQuota((html) => telegram.sendMessage(html));
     commands = new TelegramCommands(db, telegram, { radar, live, fond, operators, paper, real, pump });
     await commands.start();
     log.info('Alertes et commandes Telegram actives (/recap, /narratives, /fond, /operateur, /help)');

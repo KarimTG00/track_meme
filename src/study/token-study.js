@@ -5,6 +5,7 @@
 //   - instantanés à 1, 2, 3, 5, 10, 15, 30 min… (achats, ventes, volume), holders à 5 et 30 min ;
 //   - maximum, minimum avant le maximum (« crash avant de monter »), délai pour atteindre chaque palier.
 // Un token sans transaction depuis 1 h et sous son prix de création est considéré mort : son suivi s'arrête.
+import { checkHelius } from '../lib/helius-quota.js';
 import { readFileSync } from 'node:fs';
 import { log } from '../lib/logger.js';
 
@@ -31,6 +32,7 @@ async function largestHolders(heliusUrl, mint) {
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTokenLargestAccounts', params: [mint, { commitment: 'confirmed' }] }),
     signal: AbortSignal.timeout(10_000),
   });
+  if (!res.ok) { checkHelius(res.status, await res.text().catch(() => '')); throw new Error(`HTTP ${res.status}`); }
   const r = await res.json();
   if (r.error) throw new Error(r.error.message);
   const amounts = (r.result?.value || []).map((a) => Number(a.uiAmount ?? 0)).filter((x) => x > 0).sort((a, b) => b - a);
