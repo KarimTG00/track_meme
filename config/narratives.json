@@ -68,6 +68,8 @@
   "fond": {
     "_comment": "Narratives de fond : sujets qui restent d'actualité et relancent des vagues. Sur lookbackHours : présente (au moins presenceShare des nouveaux tokens pump.fun) au moins minPresence des heures, au moins minWaves vagues (part sur 1 h au-dessus de waveHigh après être redescendue sous waveLow), au moins minCreators créateurs, et une actu l'explique. Vague suivie en temps réel quand la part sur 30 min dépasse waveHigh et monte ; pause quand elle passe sous waveLow ou sous waveEndRatio de son pic.",
     "enabled": true,
+    "_alerts": "Alertes Telegram 👑 / 🌊 / fin de vague. Coupées le 2026-12-18 à la demande de l'utilisateur : la mesure continue (/fond, /narratives).",
+    "alerts": false,
     "lookbackHours": 24,
     "presenceShare": 0.02,
     "minPresence": 0.3,
@@ -84,6 +86,8 @@
   },
   "live": {
     "_comment": "Suivi en temps réel démarré à chaque alerte : chaque nouveau token de la narrative (au moins 2 de ses mots dans le nom, le ticker ou la description) est envoyé sur Telegram. Arrêt : /stop_N1, /stop all, ou après maxHours.",
+    "_enabled": "Coupé le 2026-12-18 à la demande de l'utilisateur : plus de suivi en temps réel ni d'envoi des tokens d'une narrative.",
+    "enabled": false,
     "maxHours": 6,
     "descWaitSec": 20,
     "maxPerHour": 30

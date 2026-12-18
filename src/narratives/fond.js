@@ -263,6 +263,7 @@ export class NarrativeFond {
   }
 
   async #send(html, notice, opts = {}) {
+    if (F.alerts === false) { if (notice) log.info(`${notice} (alerte coupée)`); return; }
     if (!this.telegram) return;
     try {
       await this.telegram.sendMessage(html, opts);

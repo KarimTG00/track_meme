@@ -217,12 +217,15 @@ if (RUN_TOKENS && RUN_NEWS && !DRY && !process.argv.includes('--no-match')) {
     if (radar) {
       radar.telegram = telegram;
       // Suivi en temps réel des narratives alertées : nouveaux tokens envoyés dès leur description reçue.
-      live = new NarrativeLive(db, telegram);
-      tokens.on('inserted', (doc) => live.onInserted(doc));
-      tokens.on('described', (e) => live.onDescribed(e));
-      await live.start();
-      radar.live = live;
-      if (fond) { fond.telegram = telegram; fond.live = live; }
+      // Coupé par live.enabled = false (2026-12-18) : aucun suivi lancé, aucun token envoyé.
+      if (radarConfig.live?.enabled !== false) {
+        live = new NarrativeLive(db, telegram);
+        tokens.on('inserted', (doc) => live.onInserted(doc));
+        tokens.on('described', (e) => live.onDescribed(e));
+        await live.start();
+        radar.live = live;
+      }
+      if (fond) { fond.telegram = telegram; fond.live = live ?? null; }
     }
     if (operators) operators.telegram = telegram;
     if (paper) paper.telegram = telegram;
