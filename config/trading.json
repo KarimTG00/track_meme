@@ -191,10 +191,11 @@
     "_silence": "entryDelayByFactory : délai d'entrée propre à une usine (2rzaqpgs à 50 s depuis le 2026-12-16, demande de l'utilisateur : plusieurs cycles ruggent avant +44 s ; les autres usines restent à 30 s). Variantes silence-1s / 2s / 3s (demande de l'utilisateur, 2026-12-12) : la flotte de portefeuilles de 2rzaqpgs cesse d'échanger environ 5 s avant le retrait de la liquidité. Achat entryDelaySec après la graduation, vente après silenceMs sans échange sur le pool (écoute directe). execSec : durée simulée de l'achat et de la vente (les trois variantes ne diffèrent que par elle). factories : usines concernées (dhsgsoiw et 4tsnwymu ajoutées le 2026-12-12 : même silence avant le retrait ; 6pk2jkmj ajoutée ensuite : même silence, mais 7 tokens analysés seulement ; 2xfh2ymh ajoutée le 2026-12-16 à la demande de l'utilisateur, papier seulement)."
   },
   "pump": {
-    "_comment": "Tokens pump.fun de créateurs choisis (ajouté le 2026-12-17, demande de l'utilisateur) : achat à la création, vente dès que le prix atteint takeProfitX fois le prix payé, ou après maxHoldSec (sans cette limite, un token qui n'atteint pas l'objectif retombe au départ ; rejeu du 2026-12-17 : « ×1,5 ou 10 s » +14 % avant pourboires). Mise fixe, gains non réinvestis. Papier toujours actif ; réel coupé tant que /pump_on n'a pas été envoyé. Alerte Telegram à chaque création.",
+    "_comment": "Tokens pump.fun de créateurs choisis (ajouté le 2026-12-17, demande de l'utilisateur) : achat à la création, vente dès que le prix atteint takeProfitX fois le prix payé, ou après maxHoldSec (sans cette limite, un token qui n'atteint pas l'objectif retombe au départ ; rejeu du 2026-12-17 : « ×1,5 ou 10 s » +14 % avant pourboires). Mise fixe, gains non réinvestis. Papier toujours actif ; réel coupé tant que /pump_on n'a pas été envoyé. Alerte Telegram à chaque création si alerts est vrai.",
     "enabled": true,
     "creators": ["hUd9Qq3aD3zUnX8FGLryoso3vFNjfXC4yoWhpbJrsio"],
-    "alerts": true,
+    "_alerts": "Alerte Telegram à chaque création. Coupée le 2026-12-18 à la demande de l'utilisateur (trop de messages) ; un achat réel est toujours signalé.",
+    "alerts": false,
     "takeProfitX": 1.5,
     "maxHoldSec": 10,
     "_paperLatencyMs": "Papier : achat et vente au prix connu ce délai après le signal (latence d'un vrai ordre).",

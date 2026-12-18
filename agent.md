@@ -168,6 +168,11 @@ scripts/
 
 ## Journal des modifications
 
+### 2026-12-18
+- **Alertes hUd9Qq coupées** (demande de l'utilisateur) : `pump.alerts` passe à `false` dans `config/trading.json`. Le trader pump n'envoie plus l'alerte 🎯 à chaque création ; le papier continue, et un achat réel (si `/pump_on`) est toujours signalé.
+
+### 2026-12-18
+- **Alertes hUd9Qq coupées** (demande de l'utilisateur) : `pump.alerts` passe à `false` dans `config/trading.json`. Le trader pump nenvoie
 ### 2026-12-17
 - **Analyses pump.fun** (lecture seule, demande de l'utilisateur) : narratives alertées → leurs tokens font ×5 au même taux que n'importe quel token (≈ 3 %) ; ×5 atteints en 2 min (médiane), moitié sous ×2 à 30 min ; aucun filtre des premières minutes n'est rentable après l'achat ; historique des créateurs : 82 créateurs à ≥ 30 % de ×5 gardent ~14 % (jugé pas utile par l'utilisateur) ; réglages de création (achat du créateur, outil, empreinte de la transaction) : au mieux ×2 sur le taux de base. **Découverte : hUd9Qq3aD3zUnX8FGLryoso3vFNjfXC4yoWhpbJrsio**, ~170 tokens/jour sans nom ni métadonnées, 19 % font ×5 (stable jour après jour), en 2 min, puis retour vers ×1 en 15 min (signature PumpPortal = une création de compte de jetons, pas la création du token).
 - **Suivi seconde par seconde des créateurs** (`src/study/creator-watch.js`, section `creatorWatch` de `config/study.json`) : pour chaque token d'un créateur listé, abonnement PumpPortal `subscribeTokenTrade` sur la connexion du collecteur (réabonné après reconnexion) pendant 10 min ; chaque échange dans `creator_trades` (ms depuis la création reçue, achat/vente, SOL, acheteur, market cap, réserves), résumé dans `creator_tokens` ; 14 jours. Observation seulement. `--no-creator-watch` pour couper. Test : 8 OK.

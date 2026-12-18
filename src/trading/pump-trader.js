@@ -291,7 +291,7 @@ export class PumpTrader {
     const link = `<a href="https://pump.fun/coin/${k.mint}">pump.fun</a>`;
     const mode = real ? `🟢 achat RÉEL envoyé (${this.stakeSol} SOL)` : this.on ? '⚪ réel : pas d\'achat (limite de positions ou de perte)' : '📝 papier seulement (/pump_on pour le réel)';
     const html = `🎯 <b>${esc(short(k.creator))} a créé un token</b>\n<code>${k.mint}</code> · ${link}\nPrix de départ ${(Number(k.state0.vSol) / 1e9).toFixed(1)} SOL de réserve · sortie à ×${fr(this.C.takeProfitX)} ou ${fr(this.C.maxHoldSec)} s\n${mode}`;
-    if (!this.telegram || this.C.alerts === false) return;
+    if (!this.telegram || (this.C.alerts === false && !real)) return; // alerts:false coupe les alertes de création, sauf achat réel
     this.telegram.sendMessage(html).then((m) => { k.alertId = m?.message_id ?? null; if (k.real) k.real.alertMessageId = k.alertId; }).catch((e) => log.info(`Pump : alerte non envoyée (${e.message})`));
   }
 
